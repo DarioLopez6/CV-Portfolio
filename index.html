@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Darío López · Ingeniería Informática</title>
+  <meta name="description" content="CV interactivo de Darío López, estudiante de Ingeniería Informática (UCLM): su cuarto de noche en 3D, con sus proyectos funcionando.">
+  <meta name="theme-color" content="#0b0c18">
+  <!-- vista previa al compartir el enlace (LinkedIn, WhatsApp…): la imagen necesita la dirección completa -->
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="es_ES">
+  <meta property="og:title" content="Darío López · Ingeniería Informática">
+  <meta property="og:description" content="Mi CV en 3D: mi cuarto de noche, con mis proyectos funcionando. Estudiante de 4.º en la UCLM, disponible para prácticas FORTE + TFG.">
+  <meta property="og:url" content="https://dariolopez6.github.io/ReStory-CV/">
+  <meta property="og:image" content="https://dariolopez6.github.io/ReStory-CV/assets/og.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="El escritorio del cuarto 3D: el monitor con el perfil de Darío, el PC y las figuras de las IAs">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect y='1' width='16' height='11' fill='%235df2ff'/%3E%3Crect x='1' y='2' width='14' height='9' fill='%2312152c'/%3E%3Crect x='3' y='4' width='3' height='3' fill='%23ff5ec8'/%3E%3Crect x='7' y='4' width='6' height='1' fill='%23e9e6ff'/%3E%3Crect x='7' y='6' width='4' height='1' fill='%23ffd65e'/%3E%3Crect x='6' y='12' width='4' height='1' fill='%23e9e6ff'/%3E%3Crect x='4' y='13' width='8' height='2' fill='%23e9e6ff'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/pixelify-sans@5/400.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/pixelify-sans@5/600.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-sans@5/400.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-sans@5/600.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-mono@5/400.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/patrick-hand@5/index.css">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body data-view="0" data-state="explore">
+  <canvas id="scene" aria-label="El cuarto de Darío de noche, en 3D. Gira con las flechas y pincha en las cosas."></canvas>
+
+  <!-- HUD -->
+  <header class="hud-id"><b>Darío López</b><span>Ingeniería Informática · UCLM</span></header>
+  <div class="hud-prog">
+    <div id="found" class="hud-found" role="status" title="Cuánto del cuarto has abierto (lo que brilla ✦ aún no)"><i aria-hidden="true">✦</i><small>descubierto</small><b>0%</b><span class="bar" aria-hidden="true"><em></em></span></div>
+    <button id="btn-logros" class="hud-logros" type="button" aria-expanded="false" aria-controls="logros" title="Tus logros"></button>
+  </div>
+  <section id="logros" class="logros" aria-label="Tus logros" hidden></section>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div class="hud-top">
+    <button id="btn-music" class="hud-btn hud-music" type="button" aria-pressed="false" aria-controls="music">♪ música</button>
+    <button id="btn-text" class="hud-btn" type="button">▤ Ver CV en texto</button>
+  </div>
+  <!-- La música de fondo: el reproductor de YouTube, pequeño y a la vista (no se carga hasta que suena) -->
+  <aside id="music" class="music" aria-label="Música de fondo" hidden>
+    <header class="mu-head"><span class="mu-t">Flowers · The Deli</span><button class="mu-x" type="button" aria-label="Quitar la música" title="Quitar la música">✕</button></header>
+    <div class="mu-yt"></div>
+  </aside>
+  <button id="turn-l" class="turn turn-l" type="button" aria-label="Girar a la izquierda">◀</button>
+  <button id="turn-r" class="turn turn-r" type="button" aria-label="Girar a la derecha">▶</button>
+  <nav id="tabs" class="tabs" aria-label="Partes del cuarto"></nav>
+  <button id="btn-back" class="hud-btn back" type="button">← volver <small>Esc</small></button>
+  <p id="hint" class="hint">Gira en la silla con ◀ ▶ o arrastrando · pincha en las cosas</p>
+  <div id="tip" class="tip" aria-hidden="true"></div>
+  <div id="cue" class="cue" aria-hidden="true"><span></span></div>
+
+  <!-- Ficha (ventana del mismo sistema operativo que el monitor) -->
+  <aside id="panel" class="pwin" aria-hidden="true" aria-live="polite">
+    <header class="pw-head"><span class="pw-title"></span><button class="pw-x" type="button" aria-label="Cerrar">✕</button></header>
+    <div class="pw-body"></div>
+  </aside>
+
+  <!-- El monitor a pantalla completa (móvil y "Ver CV en texto") -->
+  <section id="os-full" class="os-full" aria-hidden="true" aria-label="Perfil de Darío">
+    <button id="os-full-x" class="os-full-x" type="button" aria-label="Cerrar">✕</button>
+    <div class="os"></div>
+  </section>
+
+  <div id="loader" class="loader"><div><b>darío-os</b><p>encendiendo la habitación<span>...</span></p></div></div>
+  <noscript><p class="noscript">Esta web necesita JavaScript.</p></noscript>
+  <script>
+    // la primera visita puede tardar (el navegador prepara los gráficos): primero se avisa, y solo
+    // si de verdad no llega se da por fallida
+    setTimeout(function () {
+      if (!window.__ready) { var p = document.querySelector('#loader p'); if (p) p.innerHTML = 'preparando los gráficos (la primera vez tarda un poco)<span>...</span>'; }
+    }, 9000);
+    setTimeout(function () {
+      if (!window.__ready) { var p = document.querySelector('#loader p'); if (p) p.textContent = 'No ha cargado. Revisa la conexión y recarga.'; }
+    }, 75000);
+  </script>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

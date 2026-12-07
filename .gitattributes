@@ -1,2 +1,6 @@
-# Auto detect text files and perform LF normalization
-* text=auto
+# todo el texto con saltos de línea LF (también en Windows); los binarios, tal cual
+* text=auto eol=lf
+*.pdf binary
+*.jpg binary
+*.png binary
+*.svg text

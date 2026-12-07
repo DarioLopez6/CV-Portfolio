@@ -1,0 +1,1125 @@
+// Arranque: renderer, escena, monitor HTML en 3D, cámara "en la silla", ratón/teclado,
+// el chat de preguntas y las figuras que van a por las respuestas.
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+import { CV } from './data.js';
+import { tween, updateTweens, wait, Ease, setAniso, motion, gaze } from './lib.js';
+import { buildRoom } from './room.js';
+import { buildDesk, SCREEN } from './desk.js';
+import { buildFigures, idleFigures, hop, fetchAnswer, FIGURES, FIG_ORDER, hooks as figHooks } from './figures.js';
+import { buildShowcase, buildBedWall, buildStudyWall } from './walls.js';
+import { createMonitor, questionBank, VISITORS, OS_W, OS_H } from './monitor.js';
+import { createPanels } from './panels.js';
+import { createSparkles } from './sparkles.js';
+import { createHalos } from './halos.js';
+import { ICONS } from './icons.js';
+import { createAtmos } from './atmos.js';
+import { LOOK, applyLights, roomEnvironment, createDof, patchOutput } from './look.js';
+import { createMusic } from './music.js';
+
+const $ = (s) => document.querySelector(s);
+const loader = $('#loader');
+const isPhone = () => window.innerWidth < 760;
+
+// Las texturas con texto usan las fuentes web: esperamos a que carguen (máx. 2,5 s)
+if (document.fonts) {
+  await Promise.race([
+    Promise.all(['600 40px "Pixelify Sans"', '400 40px "Pixelify Sans"', '400 40px "IBM Plex Sans"', '600 40px "IBM Plex Sans"', '400 40px "IBM Plex Mono"', '40px "Patrick Hand"'].map((f) => document.fonts.load(f).catch(() => null))),
+    new Promise((r) => setTimeout(r, 2500)),
+  ]);
+}
+
+// el PDF del CV: si todavía no está subido, el botón enseña el CV en texto en vez de dar un 404
+if (CV.cvPdf && CV.cvPdf !== '#') {
+  fetch(CV.cvPdf, { method: 'HEAD' })
+    .then((r) => {
+      if (!r.ok) CV.cvPdf = null;
+    })
+    .catch(() => (CV.cvPdf = null));
+}
+
+// ───────── renderer ─────────
+const canvas = $('#scene');
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+} catch (e) {
+  // sin WebGL no hay cuarto, pero lo esencial para contactar sí (y los avisos de carga ya no hacen falta)
+  window.__ready = 'sin-3d';
+  loader.firstElementChild.innerHTML = `<b>${CV.name}</b><p>${CV.role} · ${CV.uni}</p><p>Tu navegador no puede mostrar el cuarto en 3D (WebGL).<br>Escríbeme a <a href="mailto:${CV.email}">${CV.email}</a>${CV.phone ? ` o llámame al ${CV.phone}` : ''}.<br>Mi código está en <a href="${CV.github}">${CV.github.replace('https://', '')}</a>.</p>`;
+  throw e;
+}
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+renderer.toneMapping = LOOK.agx ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = true;
+renderer.localClippingEnabled = true; // la ballena se mete en la mesa como si fuera agua
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+setAniso(Math.min(8, renderer.capabilities.getMaxAnisotropy()));
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#0b0c18');
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.12;
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.02, 40);
+let fovBase = 50;
+let timeScale = 1;
+
+// ───────── la habitación ─────────
+const items = [];
+const ticks = [];
+const room = buildRoom(scene);
+const desk = buildDesk(scene, CV, items);
+const figs = buildFigures(scene, items);
+buildShowcase(scene, CV, items, ticks);
+buildBedWall(scene, CV, items, ticks);
+buildStudyWall(scene, CV, items, ticks);
+// el haz de luna por la ventana, el cono del flexo y el polvo que flota en los dos
+const atmos = createAtmos(scene, { lampSpot: desk.lampSpot, quality: isPhone() ? 0.6 : 1 });
+// el look de tráiler: luces con más contraste, niebla de noche y reflejos del propio cuarto
+if (LOOK.on) {
+  applyLights(scene);
+  scene.fog = new THREE.Fog('#0b0f1c', 2.5, 18);
+  scene.updateMatrixWorld(true);
+  scene.environment = roomEnvironment(renderer, scene, pmrem, new THREE.Vector3(0, 1.25, 0.1));
+  scene.environmentIntensity = 0.9;
+}
+
+// ───────── monitor: HTML real proyectado sobre la pantalla ─────────
+// En vez de CSS3DRenderer (Chrome no deja pinchar dentro de su capa 3D), se proyectan las cuatro
+// esquinas de la pantalla y se deforma el HTML con una sola matrix3d. Se ve igual y los clics funcionan.
+const cssLayer = document.createElement('div');
+cssLayer.id = 'css3d';
+document.body.insertBefore(cssLayer, canvas.nextSibling);
+const panels = createPanels(CV);
+const monitor = createMonitor(CV, { onAction: (a) => action(a), onAsk: (i) => ask(i, false) });
+cssLayer.appendChild(monitor.el);
+// Claude cruza la pantalla corriendo cuando le toca contestar
+figHooks.screenRun = (o) => monitor.runner(o);
+Object.assign(monitor.el.style, { position: 'absolute', left: '0', top: '0', width: OS_W + 'px', height: OS_H + 'px', transformOrigin: '0 0' });
+const screenCorners = [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([sx, sy]) => SCREEN.center.clone().add(new THREE.Vector3((sx * SCREEN.w) / 2, (sy * SCREEN.h) / 2, 0.0015)));
+const projected = new THREE.Vector3();
+let screenStyle = '';
+// homografía del rectángulo (0,0)-(w,h) al cuadrilátero p0..p3 (Heckbert)
+function quadToMatrix3d(w, h, p) {
+  const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = p;
+  const dx1 = x1 - x2;
+  const dx2 = x3 - x2;
+  const dy1 = y1 - y2;
+  const dy2 = y3 - y2;
+  const sx = x0 - x1 + x2 - x3;
+  const sy = y0 - y1 + y2 - y3;
+  const den = dx1 * dy2 - dx2 * dy1;
+  if (Math.abs(den) < 1e-9) return null;
+  const g = (sx * dy2 - dx2 * sy) / den;
+  const k = (dx1 * sy - sx * dy1) / den;
+  const a = x1 - x0 + g * x1;
+  const b = x3 - x0 + k * x3;
+  const d = y1 - y0 + g * y1;
+  const e = y3 - y0 + k * y3;
+  return `matrix3d(${a / w},${d / w},0,${g / w},${b / h},${e / h},0,${k / h},0,0,1,0,${x0},${y0},0,1)`;
+}
+function placeScreen(visible) {
+  const el = monitor.el;
+  let style = 'none';
+  if (visible) {
+    const W = window.innerWidth;
+    const H = window.innerHeight;
+    const pts = [];
+    for (const c of screenCorners) {
+      projected.copy(c).project(camera);
+      if (projected.z > 1 || projected.z < -1) break;
+      pts.push([(projected.x * 0.5 + 0.5) * W, (-projected.y * 0.5 + 0.5) * H]);
+    }
+    if (pts.length === 4) style = quadToMatrix3d(OS_W, OS_H, pts) ?? 'none';
+  }
+  if (style === screenStyle) return;
+  screenStyle = style;
+  if (style === 'none') el.style.display = 'none';
+  else {
+    el.style.display = '';
+    el.style.transform = style;
+  }
+}
+
+// ───────── postprocesado ─────────
+// (con su profundidad en una textura: la usa el volumen de luz para saber dónde se para cada rayo)
+const rt = new THREE.WebGLRenderTarget(1, 1, { samples: 4, type: THREE.HalfFloatType, depthTexture: isPhone() ? null : new THREE.DepthTexture(1, 1) });
+const composer = new EffectComposer(renderer, rt);
+// el segundo búfer es un clon del primero y su textura de profundidad compartiría la misma imagen en
+// la GPU: el AO, al pintar en él, la dejaba vacía y el desenfoque y el haz creían que todo estaba
+// lejísimos. Cada búfer con la suya.
+if (rt.depthTexture) composer.renderTarget2.depthTexture = new THREE.DepthTexture(1, 1);
+const scenePass = new RenderPass(scene, camera);
+composer.addPass(scenePass);
+let gtao = null;
+if (!isPhone()) {
+  gtao = new GTAOPass(scene, camera, window.innerWidth, window.innerHeight);
+  gtao.output = GTAOPass.OUTPUT.Default;
+  gtao.blendIntensity = LOOK.on ? 1.0 : 0.85;
+  gtao.updateGtaoMaterial({ radius: LOOK.on ? 0.28 : 0.18, distanceExponent: 1.5, thickness: 1, scale: 1, samples: 10, distanceFallOff: 1, screenSpaceRadius: false });
+  gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 8 });
+  composer.addPass(gtao);
+  composer.addPass(atmos.makePass(scenePass, camera));
+}
+// Lo translúcido que solo suma luz (halos, haces, brillos) no tapa nada: ni en el AO ni en el contorno
+const isGhost = (o) => {
+  const m = Array.isArray(o.material) ? o.material[0] : o.material;
+  return !!m && (m.blending === THREE.AdditiveBlending || (m.transparent && !m.depthWrite));
+};
+if (gtao) {
+  const base = gtao.overrideVisibility.bind(gtao);
+  gtao.overrideVisibility = () => {
+    base();
+    scene.traverse((o) => {
+      if (o.visible && o.isMesh && isGhost(o)) o.visible = false;
+    });
+  };
+}
+const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), LOOK.on ? 0.5 : 0.48, LOOK.on ? 0.6 : 0.42, LOOK.on ? 0.84 : 0.9);
+composer.addPass(bloom);
+// profundidad de campo (con el look; en el móvil no, que no tiene la profundidad en una textura)
+const dof = isPhone() ? null : createDof(atmos);
+if (dof) composer.addPass(dof.pass);
+// salida: tono, la luz del haz, viñeta y grano (y con el look, desenfoque y etalonaje)
+const output = new OutputPass();
+patchOutput(output, { atmos, dof });
+composer.addPass(output);
+
+// ───────── cámara: sentado en la silla, girando entre 4 vistas ─────────
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const UP = V(0, 1, 0);
+function frontPose() {
+  const aspect = window.innerWidth / window.innerHeight;
+  const tanH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * aspect;
+  // (la silla, un poco más atrás: se ve más mesa alrededor y la pantalla, que es más grande, ocupa algo más)
+  const d = THREE.MathUtils.clamp(SCREEN.w / (0.44 * 2 * tanH), 1.05, 1.75);
+  return { pos: V(0, 1.24, SCREEN.center.z + d), look: V(0, 1.02, SCREEN.center.z) };
+}
+// En vertical (móvil, tablet) se ve mucho menos de ancho: la silla se echa un poco hacia atrás
+// para que las paredes laterales quepan enteras.
+const pullBack = (pose, k) => {
+  if (window.innerWidth < window.innerHeight) pose.pos.addScaledVector(pose.pos.clone().sub(pose.look).setY(0).normalize(), k);
+  return pose;
+};
+const VIEWS = [
+  { name: 'Escritorio', sub: 'resumen', pose: frontPose },
+  { name: 'Proyectos', sub: 'vitrina', pose: () => pullBack({ pos: V(-0.34, 1.15, 0.25), look: V(1.8, 1.03, 0.25) }, 0.45) },
+  { name: 'Cama', sub: 'sobre mí', pose: () => pullBack({ pos: V(0.05, 1.14, -0.62), look: V(0.05, 1.0, 1.8) }, 0.45) },
+  { name: 'Formación', sub: 'habilidades', pose: () => pullBack({ pos: V(0.56, 1.15, 0.18), look: V(-1.8, 1.08, 0.18) }, 0.45) },
+];
+const quatLook = (pos, look) => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(pos, look, UP));
+let view = 0;
+const seenViews = new Set([0]); // las paredes que ya has mirado (logro de la vuelta completa)
+let state = 'explore'; // explore | moving | focus | zoom
+const parallax = new THREE.Vector2();
+// adónde se mira (para enfocar): la pared de la vista, un objeto de cerca o el monitor en grande
+const aim = { p: V(0, 1.0, -1.5), mode: 'view' };
+// 2.5D: con el ratón la silla también se desplaza un poco (no solo gira), así lo de cerca se mueve
+// más que lo de lejos, como las capas de un tráiler
+const PAR = LOOK.on ? { x: 0.045, y: 0.025 } : { x: 0, y: 0 };
+const camRight = V(0, 0, 0);
+const camUp = V(0, 0, 0);
+const goalPos = V(0, 0, 0);
+const pointer = { x: 0, y: 0, nx: 0, ny: 0, inside: false };
+const base = { pos: V(0, 0, 0), quat: new THREE.Quaternion() };
+function setBase(pose) {
+  base.pos.copy(pose.pos);
+  base.quat.copy(quatLook(pose.pos, pose.look));
+}
+setBase(VIEWS[0].pose());
+camera.position.copy(base.pos);
+camera.quaternion.copy(base.quat);
+
+// Con el look de tráiler, el giro de una pared a otra es un barrido de cámara: arranca con un poco
+// de anticipación, pasa rápido (con desenfoque de movimiento y el plano algo más abierto) y se
+// asienta con un ligero rebote.
+async function moveTo(pose, dur = 1.0, whip = false) {
+  const p0 = camera.position.clone();
+  const q0 = camera.quaternion.clone();
+  const q1 = quatLook(pose.pos, pose.look);
+  await tween(dur, (e) => {
+    camera.position.lerpVectors(p0, pose.pos, e);
+    camera.quaternion.slerpQuaternions(q0, q1, e);
+    if (whip) {
+      camera.fov = fovBase * (1 + 0.09 * Math.sin(Math.PI * THREE.MathUtils.clamp(e, 0, 1)));
+      camera.updateProjectionMatrix();
+    }
+  }, whip ? Ease.whip : Ease.inOut);
+  if (whip) {
+    camera.fov = fovBase;
+    camera.updateProjectionMatrix();
+  }
+}
+async function goView(i) {
+  if (state === 'moving') return;
+  const next = (i + VIEWS.length) % VIEWS.length;
+  const pose = VIEWS[next].pose();
+  view = next;
+  seeView(next);
+  aim.p.copy(pose.look);
+  aim.mode = 'view';
+  syncTabs();
+  state = 'moving';
+  hideHint();
+  await moveTo(pose, LOOK.on ? 0.85 : 1.05, LOOK.on);
+  setBase(pose);
+  state = 'explore';
+}
+let returnView = null;
+// lo que se abre en 3D mientras su ficha está abierta (el cajón de la cómoda, la mochila)
+let opened = null;
+let focused = null; // lo que tienes delante ahora mismo (su halo se apaga)
+function setOpened(it) {
+  if (opened === it) return;
+  opened?.setOpen(false);
+  opened = it;
+  opened?.setOpen(true);
+}
+const back = async () => {
+  setOpened(null);
+  focused = null;
+  if (panels.isOpen) panels.close();
+  if (monitor.fullOpen) monitor.closeFull();
+  if (state === 'focus' || state === 'zoom') {
+    if (returnView !== null && returnView !== view) {
+      view = returnView;
+      syncTabs();
+    }
+    returnView = null;
+    state = 'moving';
+    aim.p.copy(VIEWS[view].pose().look);
+    aim.mode = 'view';
+    await moveTo(VIEWS[view].pose(), 0.9);
+    setBase(VIEWS[view].pose());
+    state = 'explore';
+  }
+  document.body.dataset.state = 'explore';
+};
+
+// Acercarse a un objeto: de frente, a la distancia justa para que quepa entero y colocado en
+// el hueco que deja libre la ficha (a su izquierda; en el móvil, por encima).
+const panelEl = $('#panel');
+function freeArea() {
+  const W = window.innerWidth;
+  const H = window.innerHeight;
+  if (isPhone()) {
+    const top = Math.max(H * 0.18, H - panelEl.offsetHeight);
+    const y0 = 56; // botones de arriba
+    const h = Math.max(60, top - y0);
+    return { fw: 1, fh: h / H, sx: 0, sy: 1 - (2 * (y0 + h / 2)) / H };
+  }
+  const left = W - parseFloat(getComputedStyle(panelEl).right) - panelEl.offsetWidth - 20;
+  const fw = THREE.MathUtils.clamp(left / W, 0.25, 1);
+  return { fw, fh: 0.82, sx: 1 - fw, sy: 0 };
+}
+async function focusOn(item) {
+  focused = item;
+  // (frame: una caja invisible para encuadrar algo que cambia al abrirse, como el cajón)
+  const box = new THREE.Box3().setFromObject(item.frame ?? item.root);
+  const center = box.getCenter(V(0, 0, 0));
+  const size = box.getSize(V(0, 0, 0));
+  // lo de la mesa se mira desde la silla; lo de las paredes, de frente a la pared
+  const vp = VIEWS[view].pose();
+  const dir = (view === 0 ? base.pos.clone().sub(center) : vp.pos.clone().sub(vp.look)).setY(0).normalize();
+  // en el móvil la cámara se queda más lejos y, de frente y a media altura, a veces se mete otro mueble
+  // en medio: eso se mira un poco de lado y desde arriba
+  const phone = isPhone();
+  if (phone && item.phoneYaw) dir.applyAxisAngle(UP, item.phoneYaw);
+  const right = V(0, 0, 0).crossVectors(dir.clone().negate(), UP).normalize();
+  const wObj = Math.abs(size.x * right.x) + Math.abs(size.z * right.z);
+  const dObj = Math.abs(size.x * dir.x) + Math.abs(size.z * dir.z);
+  // lo que está tumbado (el CV, la alfombrilla...) se mira desde arriba; algunos dicen cuánto
+  const pitch = (phone ? item.phonePitch : null) ?? item.pitch ?? (size.y < 0.45 * dObj ? 0.62 : 0.07);
+  const fwd = dir.clone().negate().multiplyScalar(Math.cos(pitch)).setY(-Math.sin(pitch)).normalize();
+  const upC = V(0, 0, 0).crossVectors(right, fwd).normalize();
+  const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const tanH = tanV * camera.aspect;
+  const { fw, fh, sx, sy } = freeArea();
+  const hApp = size.y * Math.cos(pitch) + dObj * Math.sin(pitch);
+  const fit = Math.max(wObj / (2 * tanH * fw * 0.86), hApp / (2 * tanV * fh * 0.86));
+  const dist = THREE.MathUtils.clamp(fit, 0.36, 1.7) + 0.5 * (dObj * Math.cos(pitch) + size.y * Math.sin(pitch));
+  const pos = center.clone()
+    .addScaledVector(fwd, -dist)
+    .addScaledVector(right, sx * dist * tanH)
+    .addScaledVector(upC, -sy * dist * tanV);
+  state = 'moving';
+  aim.p.copy(center);
+  aim.mode = 'item';
+  await moveTo({ pos, look: pos.clone().add(fwd) }, 0.9);
+  state = 'focus';
+}
+async function zoomMonitor() {
+  if (isPhone()) {
+    monitor.openFull();
+    return;
+  }
+  if (view !== 0) await goView(0);
+  state = 'moving';
+  const c = SCREEN.center;
+  const aspect = window.innerWidth / window.innerHeight;
+  const tanH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * aspect;
+  const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const d = Math.max(SCREEN.w / (0.86 * 2 * tanH), SCREEN.h / (0.84 * 2 * tanV));
+  aim.p.copy(c);
+  aim.mode = 'zoom';
+  await moveTo({ pos: V(c.x, c.y, c.z + d), look: c.clone() }, 1.1);
+  state = 'zoom';
+  document.body.dataset.state = 'zoom';
+}
+
+// ───────── acciones (desde el monitor, las fichas, los objetos y el chat) ─────────
+const firstItem = (key) => items.find((it) => it.key === key);
+function viewOf(item) {
+  const c = new THREE.Box3().setFromObject(item.root).getCenter(V(0, 0, 0));
+  let best = view;
+  let bestDot = -2;
+  VIEWS.forEach((v, i) => {
+    const p = v.pose();
+    const f = p.look.clone().sub(p.pos).setY(0).normalize();
+    const d = f.dot(c.clone().sub(p.pos).setY(0).normalize());
+    if (d > bestDot) {
+      bestDot = d;
+      best = i;
+    }
+  });
+  return best;
+}
+async function action(a, srcItem = null) {
+  const [type] = a.split(':');
+  clearCue();
+  noteFound(a);
+  // el mismo botón del monitor sirve para entrar en el zoom y para salir
+  if (a === 'zoom') return state === 'zoom' ? back() : zoomMonitor();
+  if (a === 'text') return monitor.openFull();
+  if (a === 'github') return window.open(CV.github, '_blank', 'noopener');
+  if (a === 'cv' && CV.cvPdf && CV.cvPdf !== '#') return window.open(CV.cvPdf, '_blank', 'noopener');
+  if (a === 'lamp') {
+    if (desk.toggleLamp()) unlock('flexo');
+    return;
+  }
+  if (a === 'monitor') return zoomMonitor();
+  if (type === 'fig') return wakeFigure(a.split(':')[1]);
+  monitor.closeFull();
+  hideHint();
+  if (state === 'explore') returnView = view;
+  panels.open(a, action);
+  setOpened(items.find((it) => it.key === a && it.setOpen) ?? null);
+  document.body.dataset.state = 'focus';
+  // la cámara va detrás de la ficha hasta el objeto que lo representa
+  const item = srcItem ?? firstItem(a) ?? firstItem(type);
+  if (item) {
+    const v = viewOf(item);
+    if (v !== view) {
+      view = v;
+      seeView(v);
+      syncTabs();
+      setBase(VIEWS[v].pose());
+    }
+    focusOn(item);
+  }
+}
+
+// ───────── descubrir: destellos sobre lo que no has abierto, contador y logro al final ─────────
+const sparkles = createSparkles(scene);
+const NOT_COUNTED = /^(monitor|lamp|light|github|zoom|text|fig:)/;
+const foundKeys = [...new Set(items.filter((it) => !NOT_COUNTED.test(it.key)).map((it) => it.key))];
+{
+  // un destello por cosa y por vista, en la esquina de arriba (vista desde la silla) del objeto más alto
+  scene.updateMatrixWorld(true);
+  const best = new Map();
+  for (const it of items) {
+    if (!foundKeys.includes(it.key) || it.spark === false) continue;
+    const box = new THREE.Box3().setFromObject(it.root);
+    const v = viewOf(it);
+    const id = `${it.key}@${v}`;
+    if (!best.has(id) || box.max.y > best.get(id).box.max.y) best.set(id, { it, box, v });
+  }
+  const spots = [...best.values()].map(({ it, box, v }, i) => {
+    const p = VIEWS[v].pose();
+    const f = p.look.clone().sub(p.pos).setY(0).normalize();
+    const right = V(0, 0, 0).crossVectors(f, UP).normalize();
+    const size = box.getSize(V(0, 0, 0));
+    const half = (Math.abs(size.x * right.x) + Math.abs(size.z * right.z)) / 2;
+    const at = box.getCenter(V(0, 0, 0)).addScaledVector(right, Math.max(0, half - 0.015)).addScaledVector(f, -0.05).setY(box.max.y + 0.025);
+    return { key: it.key, p: at, phase: i * 2.1 };
+  });
+  sparkles.set(foundKeys, spots);
+}
+const foundEl = $('#found');
+const toastEl = $('#toast');
+// los avisos van en cola: si se desbloquean dos cosas a la vez, salen una detrás de otra
+const toasts = [];
+let toastBusy = false;
+function toast(icon, title, text) {
+  toasts.push({ icon, title, text });
+  if (!toastBusy) nextToast();
+}
+function nextToast() {
+  const t = toasts.shift();
+  toastBusy = !!t;
+  if (!t) return;
+  toastEl.innerHTML = `${ICONS[t.icon] ?? ''}<div><b>${t.title}</b><span>${t.text}</span></div>`;
+  toastEl.classList.add('on');
+  setTimeout(() => {
+    toastEl.classList.remove('on');
+    setTimeout(nextToast, 450);
+  }, 3600);
+}
+// cuánto del cuarto has abierto, en porcentaje y con su barra
+function syncFound(bump = false) {
+  const pct = Math.round((100 * sparkles.count) / Math.max(1, sparkles.total));
+  foundEl.querySelector('b').textContent = `${pct}%`;
+  foundEl.querySelector('.bar em').style.width = `${pct}%`;
+  foundEl.setAttribute('aria-label', `Has descubierto el ${pct} % del cuarto`);
+  foundEl.classList.toggle('all', sparkles.count >= sparkles.total);
+  if (bump) {
+    foundEl.classList.remove('bump');
+    void foundEl.offsetWidth;
+    foundEl.classList.add('bump');
+  }
+}
+const PROJECT_KEYS = foundKeys.filter((k) => k.startsWith('project:'));
+function noteFound(key) {
+  if (!sparkles.discover(key)) return;
+  syncFound(true);
+  if (sparkles.count === 1) toast('star', 'Primer descubrimiento', 'Lo que brilla ✦ aún no lo has abierto');
+  if (key === 'likes:pets') unlock('mascotas');
+  if (key === 'contact' || key === 'cv') unlock('contacto');
+  if (PROJECT_KEYS.length && PROJECT_KEYS.every((k) => sparkles.has(k))) unlock('proyectos');
+  if (sparkles.count === sparkles.total) unlock('todo');
+}
+syncFound();
+
+// ───────── tus logros: pocos y con nombre (lo descubierto va aparte, en porcentaje) ─────────
+const LOGROS = [
+  { id: 'vuelta', name: 'Vuelta completa', text: 'Mira las cuatro paredes del cuarto.' },
+  { id: 'flexo', name: 'Luz de estudio', text: 'Enciende el flexo de la mesa.' },
+  { id: 'ia', name: 'Curioso', text: 'Hazles una pregunta a las IAs de la mesa.' },
+  { id: 'proyectos', name: 'Ojeador', text: 'Abre mis tres proyectos.' },
+  { id: 'mascotas', name: 'La familia', text: 'Conoce a Kira, Misi y Sheldon.' },
+  { id: 'voley', name: 'Rally', text: 'Da 10 toques seguidos en la pista de vóley.' },
+  { id: 'osu', name: 'Combo ×30', text: 'Llega a 30 de combo en el osu!mania de la tele.' },
+  { id: 'contacto', name: '¿Hablamos?', text: 'Abre mi contacto o mi CV.' },
+  { id: 'todo', name: 'Lo has visto todo', text: 'Descubre el 100 % del cuarto.' },
+];
+const LOGROS_KEY = 'darioos-logros';
+const logros = new Set();
+try {
+  for (const id of JSON.parse(sessionStorage.getItem(LOGROS_KEY) || '[]')) if (LOGROS.some((l) => l.id === id)) logros.add(id);
+} catch {
+  /* sin almacenamiento: se cuentan igual en esta visita */
+}
+// lo ya descubierto en esta pestaña (al recargar) cuenta para los logros que dependen de ello
+if (sparkles.has('likes:pets')) logros.add('mascotas');
+if (sparkles.has('contact') || sparkles.has('cv')) logros.add('contacto');
+if (PROJECT_KEYS.length && PROJECT_KEYS.every((k) => sparkles.has(k))) logros.add('proyectos');
+if (sparkles.count === sparkles.total) logros.add('todo');
+const logrosBtn = $('#btn-logros');
+const logrosEl = $('#logros');
+// los juegos se pueden repetir aunque ya tengas el logro; lo demás, una vez hecho, ya no lleva a ningún sitio
+const REPLAY = new Set(['voley', 'osu']);
+function renderLogros() {
+  const left = logros.size < LOGROS.length;
+  logrosEl.innerHTML = `<h2>Tus logros <small>${logros.size} de ${LOGROS.length}</small></h2>${left ? '<p class="lg-hint">Pincha en uno y te llevo a donde se consigue.</p>' : ''}<ul>${LOGROS.map((l) => {
+    const on = logros.has(l.id);
+    const body = `${on ? ICONS.trophy : ICONS.lock}<span class="lg-t"><b>${l.name}</b><span>${l.text}</span></span>`;
+    if (on && !REPLAY.has(l.id)) return `<li class="on">${body}</li>`;
+    return `<li class="${on ? 'on' : ''}"><button type="button" data-go="${l.id}" title="${on ? 'Volver a jugar' : 'Llévame'}">${body}<em>${on ? 'jugar' : 'ir'} ›</em></button></li>`;
+  }).join('')}</ul>`;
+}
+function syncLogros(bump = false) {
+  logrosBtn.innerHTML = `${ICONS.trophy}<b>${logros.size}</b><span>/${LOGROS.length}</span>`;
+  logrosBtn.setAttribute('aria-label', `Tus logros: ${logros.size} de ${LOGROS.length}`);
+  logrosBtn.classList.toggle('all', logros.size === LOGROS.length);
+  if (!logrosEl.hidden) renderLogros();
+  if (bump) {
+    logrosBtn.classList.remove('bump');
+    void logrosBtn.offsetWidth;
+    logrosBtn.classList.add('bump');
+  }
+}
+function unlock(id) {
+  const l = LOGROS.find((x) => x.id === id);
+  if (!l || logros.has(id)) return;
+  logros.add(id);
+  try {
+    sessionStorage.setItem(LOGROS_KEY, JSON.stringify([...logros]));
+  } catch {
+    /* sin almacenamiento */
+  }
+  syncLogros(true);
+  toast('trophy', 'Logro desbloqueado', l.name);
+}
+function closeLogros() {
+  logrosEl.hidden = true;
+  logrosBtn.setAttribute('aria-expanded', 'false');
+}
+logrosBtn.addEventListener('click', () => {
+  if (!logrosEl.hidden) return closeLogros();
+  renderLogros();
+  logrosEl.hidden = false;
+  logrosBtn.setAttribute('aria-expanded', 'true');
+});
+document.addEventListener('pointerdown', (e) => {
+  if (!logrosEl.hidden && !e.target.closest?.('#logros, #btn-logros')) closeLogros();
+});
+logrosEl.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-go]');
+  if (!b) return;
+  closeLogros();
+  goLogro(b.dataset.go);
+});
+// los juegos (la pista de vóley, el osu de la tele) avisan con un evento
+window.addEventListener('restory:logro', (e) => unlock(e.detail));
+function seeView(v) {
+  seenViews.add(v);
+  if (seenViews.size >= VIEWS.length) unlock('vuelta');
+}
+syncLogros();
+
+// ───────── atajos: cada logro de la lista te lleva a donde se consigue (por si no lo encuentras) ─────────
+// cierra lo que tengas abierto sin mover la cámara (el atajo ya la lleva a su sitio)
+function leave() {
+  setOpened(null);
+  focused = null;
+  if (panels.isOpen) panels.close();
+  if (monitor.fullOpen) monitor.closeFull();
+  returnView = null;
+  if (state === 'focus' || state === 'zoom') state = 'explore';
+  document.body.dataset.state = 'explore';
+}
+// si la cámara aún se está moviendo, el atajo espera a que pare
+const settled = () => new Promise((ok) => {
+  const f = () => (state === 'moving' ? requestAnimationFrame(f) : ok());
+  f();
+});
+// lo que se consigue pinchando algo de la mesa: la cámara vuelve a la silla y una flecha lo señala
+async function pointFromDesk(key, text) {
+  const was = state;
+  leave();
+  if (view !== 0 || was !== 'explore') await goView(0);
+  pointAt(firstItem(key), text);
+}
+async function goLogro(id) {
+  await settled();
+  hideHint();
+  const next = (keys) => keys.find((k) => !sparkles.has(k));
+  if (id === 'vuelta') {
+    // una vuelta en la silla, pared a pared, hasta haberlas visto todas (si pinchas algo, se para)
+    leave();
+    while (seenViews.size < VIEWS.length && state === 'explore') {
+      await goView(view + 1);
+      await wait(0.45);
+    }
+    return;
+  }
+  if (id === 'flexo') return pointFromDesk('lamp', desk.lampOn ? 'el flexo' : 'enciéndelo');
+  if (id === 'ia') {
+    leave();
+    await zoomMonitor();
+    monitor.nudgeAsk();
+    return;
+  }
+  const key = {
+    proyectos: next(PROJECT_KEYS) ?? PROJECT_KEYS[0],
+    mascotas: 'likes:pets',
+    voley: 'likes:sports',
+    osu: 'likes:games',
+    contacto: 'contact',
+    todo: next(foundKeys),
+  }[id];
+  if (!key) return;
+  // el CV de la mesa abre el PDF en otra pestaña: aquí solo se señala
+  if (key === 'cv') return pointFromDesk('cv', 'mi CV en PDF');
+  action(key);
+}
+
+// la flecha de los atajos: va pegada al objeto (en pantalla) hasta que lo pinchas o pasa un rato
+const cueEl = $('#cue');
+const cue = { on: false, until: 0, p: V(0, 0, 0), s: V(0, 0, 0) };
+function pointAt(item, text, secs = 6) {
+  if (!item) return;
+  // encima de la pieza más alta (la pantalla del flexo, no el hueco entre su pie y su cabeza)
+  let box = null;
+  item.root.traverse((o) => {
+    if (!o.isMesh || !o.visible) return;
+    const b = new THREE.Box3().setFromObject(o);
+    if (!box || b.max.y > box.max.y) box = b;
+  });
+  if (!box) return;
+  cue.p.set((box.min.x + box.max.x) / 2, box.max.y + 0.02, (box.min.z + box.max.z) / 2);
+  cue.on = true;
+  cue.until = performance.now() + secs * 1000;
+  cueEl.firstElementChild.textContent = text;
+  cueEl.classList.add('on');
+}
+function clearCue() {
+  cue.on = false;
+  cueEl.classList.remove('on');
+}
+function updateCue() {
+  if (!cue.on) return;
+  if (performance.now() > cue.until || state !== 'explore') return clearCue();
+  const s = cue.s.copy(cue.p).project(camera);
+  cueEl.style.transform = `translate(${((s.x + 1) / 2) * window.innerWidth}px, ${((1 - s.y) / 2) * window.innerHeight}px)`;
+}
+
+// ───────── lo que se puede pinchar brilla un poco a su alrededor (sin pasarse) ─────────
+// (cada pared se mira desde su vista: así el halo rodea a cada cosa tal y como se ve)
+const halos = createHalos(scene, items.filter((it) => it.key !== 'monitor'), {
+  eyes: { 'z-': VIEWS[0].pose().pos, 'x+': VIEWS[1].pose().pos, 'z+': VIEWS[2].pose().pos, 'x-': VIEWS[3].pose().pos },
+});
+
+// ───────── luz del cuarto: siempre encendida, para que se vea todo bien ─────────
+const lightOn = true;
+room.setMainLight(true);
+// con la luz encendida casi nada debe brillar de más
+bloom.threshold = 1.02;
+bloom.strength = 0.34;
+renderer.shadowMap.needsUpdate = true;
+$('#btn-text').addEventListener('click', () => monitor.openFull());
+$('#os-full-x').addEventListener('click', () => monitor.closeFull());
+$('#panel .pw-x').addEventListener('click', back);
+
+// ───────── chat: preguntas de visitas y figuras que responden ─────────
+// Las figuras salen por turnos, siempre en el mismo orden, y las preguntas esperan en cola:
+// así salen todas y no se pierde ninguna pregunta aunque pulses varias seguidas.
+const bank = questionBank(CV);
+const asked = new Set();
+const queue = [];
+let chatBusy = false;
+let turn = 0;
+const drops = [];
+const refreshSuggestions = () => {
+  const pool = bank.filter((q) => !asked.has(q.i));
+  const list = (pool.length >= 3 ? pool : bank).slice(0, 3);
+  monitor.setSuggestions(list);
+};
+refreshSuggestions();
+function ask(i, fromVisitor) {
+  const q = bank[i];
+  const who = fromVisitor ? VISITORS[Math.floor(Math.random() * VISITORS.length)] : 'tú';
+  monitor.push({ name: who, text: q.q });
+  if (!fromVisitor) unlock('ia');
+  if (fromVisitor) desk.notifyPhone({ from: who, text: q.q });
+  asked.add(i);
+  refreshSuggestions();
+  queue.push(q);
+  if (!chatBusy) runQueue();
+}
+async function runQueue() {
+  chatBusy = true;
+  while (queue.length) await answer(queue.shift(), FIG_ORDER[turn++ % FIG_ORDER.length]);
+  chatBusy = false;
+}
+async function answer(q, id) {
+  const fig = figs[id];
+  const { name, color } = FIGURES[id];
+  monitor.push({ typing: true, name, color });
+  const reply = () => monitor.replaceTyping({ fig: true, name, color, text: q.a, action: q.action, actionLabel: q.label });
+  // si no se puede ver la mesa (otra pared, una ficha abierta...), contesta sin salir
+  const canWatch = view === 0 && (state === 'explore' || state === 'zoom') && !panels.isOpen && !monitor.fullOpen && !motion.reduced && !document.hidden;
+  if (!canWatch) {
+    await wait(1.2);
+    reply();
+    return;
+  }
+  // desde el zoom no se ven las figuras: la cámara se echa atrás para verla salir
+  if (state === 'zoom') await back();
+  await hop(fig, 0.03, 0.3);
+  const dropped = await fetchAnswer(fig, q.color ?? '#5df2ff', (disk) => {
+    scene.add(disk);
+    const it = { key: q.action, root: disk, label: `Disquete · ${q.label}`, born: performance.now() };
+    items.push(it);
+    drops.push(it);
+    reply();
+  }).catch(() => false);
+  // si algo se torció por el camino, la respuesta sale igual
+  if (!dropped) reply();
+}
+// Una visita pregunta algo de vez en cuando (si estás mirando la mesa)
+function scheduleVisitor(delay) {
+  setTimeout(() => {
+    if (view === 0 && state === 'explore' && !panels.isOpen && !chatBusy && !queue.length && !document.hidden) {
+      const pool = bank.filter((q) => !asked.has(q.i));
+      const q = (pool.length ? pool : bank)[Math.floor(Math.random() * (pool.length || bank.length))];
+      ask(q.i, true);
+    }
+    scheduleVisitor(16000 + Math.random() * 9000);
+  }, delay);
+}
+scheduleVisitor(5000);
+
+async function wakeFigure(id) {
+  const f = figs[id];
+  if (f.busy) return;
+  await hop(f, 0.035, 0.35);
+  const { name, color } = FIGURES[id];
+  if (!chatBusy) monitor.push({ fig: true, name, color, text: `Soy ${name}. Pregúntame algo sobre Darío con los botones de abajo ↓` });
+}
+
+// ───────── HUD ─────────
+const tabs = VIEWS.map((v, i) => {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.innerHTML = `${v.name}<small>${v.sub}</small>`;
+  b.addEventListener('click', () => { if (state === 'focus' || state === 'zoom') back().then(() => goView(i)); else goView(i); });
+  $('#tabs').appendChild(b);
+  return b;
+});
+function syncTabs() {
+  tabs.forEach((b, i) => b.setAttribute('aria-current', String(i === view)));
+  document.body.dataset.view = String(view);
+}
+syncTabs();
+$('#turn-l').addEventListener('click', () => goView(view - 1));
+$('#turn-r').addEventListener('click', () => goView(view + 1));
+$('#btn-back').addEventListener('click', back);
+const hideHint = () => $('#hint').classList.add('off');
+
+// ───────── ratón y teclado ─────────
+const raycaster = new THREE.Raycaster();
+// por defecto three.js da por tocada una línea (bigotes, aristas) o un punto a 1 m de distancia:
+// así los cubos de Rubik se comían media pared. Aquí solo cuenta tocarlos de verdad
+raycaster.params.Line.threshold = 0.002;
+raycaster.params.Points.threshold = 0.002;
+const ndc = new THREE.Vector2();
+let hovered = null;
+let aiming = false;
+let drag = null;
+const tip = $('#tip');
+function pick() {
+  raycaster.setFromCamera(ndc, camera);
+  const hits = raycaster.intersectObjects(items.map((i) => i.root), true);
+  for (const h of hits) {
+    let o = h.object;
+    let visible = true;
+    for (let p = o; p; p = p.parent) if (!p.visible) visible = false;
+    if (!visible) continue;
+    while (o) {
+      const it = items.find((x) => x.root === o);
+      if (it) return it;
+      o = o.parent;
+    }
+  }
+  return null;
+}
+canvas.addEventListener('pointermove', (e) => {
+  pointer.x = e.clientX;
+  pointer.y = e.clientY;
+  pointer.inside = true;
+  pointer.nx = (e.clientX / window.innerWidth) * 2 - 1;
+  pointer.ny = -(e.clientY / window.innerHeight) * 2 + 1;
+  if (drag) {
+    drag.dx = e.clientX - drag.x;
+    if (Math.abs(drag.dx) > 6) drag.moved = true;
+  }
+});
+canvas.addEventListener('pointerleave', () => (pointer.inside = false));
+canvas.addEventListener('pointerdown', (e) => {
+  // con la pista de vóley abierta, cada clic dentro es un toque (no cierra la ficha)
+  if (state === 'focus' && opened?.tap) {
+    ndc.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+    raycaster.setFromCamera(ndc, camera);
+    if (opened.tap(raycaster.ray)) {
+      drag = null;
+      return;
+    }
+  }
+  drag = { x: e.clientX, dx: 0, moved: false };
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointerup', (e) => {
+  const d = drag;
+  drag = null;
+  if (!d) return;
+  if (d.moved) {
+    if (state === 'explore' && Math.abs(d.dx) > 50) goView(view + (d.dx < 0 ? 1 : -1));
+    return;
+  }
+  ndc.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+  const it = pick();
+  if (it && state !== 'moving') {
+    hideHint();
+    action(it.key, it);
+  } else if (!it && (state === 'focus' || state === 'zoom')) back();
+});
+window.addEventListener('keydown', (e) => {
+  if (e.target.closest?.('input, textarea')) return;
+  if (e.key === 'Escape' && !logrosEl.hidden) return closeLogros();
+  // con la tele abierta, D F J K son las teclas del osu!mania
+  if (state === 'focus' && opened?.press && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (!e.repeat && opened.press(e.key.toLowerCase())) {
+      e.preventDefault();
+      return;
+    }
+    if ('dfjk'.includes(e.key.toLowerCase()) && e.key.length === 1) return;
+  }
+  if (e.key === 'Escape') back();
+  if (state !== 'explore' || panels.isOpen || monitor.fullOpen) return;
+  if (e.key === 'ArrowLeft') goView(view - 1);
+  if (e.key === 'ArrowRight') goView(view + 1);
+});
+
+// ───────── tamaño ─────────
+function resize() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  if (!w || !h) return;
+  camera.aspect = w / h;
+  fovBase = w / h < 1 ? 68 : 50;
+  camera.fov = fovBase;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h, false);
+  composer.setPixelRatio(renderer.getPixelRatio());
+  composer.setSize(w, h);
+  // three no vuelve a reservar una textura de profundidad que ya subió con otro tamaño: se le pone
+  // el nuevo antes de que nadie la use, o el búfer se queda con piezas de tamaños distintos
+  for (const t of [composer.renderTarget1, composer.renderTarget2]) {
+    if (!t.depthTexture) continue;
+    t.depthTexture.image.width = t.width;
+    t.depthTexture.image.height = t.height;
+  }
+  if (output.uniforms.uAspect) output.uniforms.uAspect.value = (w / h) * 0.75;
+  if (output.uniforms.uTexel) {
+    const px = renderer.getDrawingBufferSize(new THREE.Vector2());
+    output.uniforms.uTexel.value.set(1 / px.x, 1 / px.y);
+  }
+  screenStyle = '';
+  if (state === 'explore') {
+    setBase(VIEWS[view].pose());
+    camera.position.copy(base.pos);
+  }
+  document.body.classList.toggle('phone', isPhone());
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ───────── sombras: solo se recalculan cuando algo se mueve ─────────
+renderer.shadowMap.autoUpdate = false;
+renderer.shadowMap.needsUpdate = true;
+let shadowClock = 0;
+function updateShadows(dt) {
+  shadowClock += dt;
+  const busy = Object.values(figs).some((f) => f.busy) || drops.length > 0 || desk.takeDirty();
+  if (busy || shadowClock > 0.5) {
+    renderer.shadowMap.needsUpdate = true;
+    shadowClock = 0;
+  }
+}
+
+// ───────── calidad adaptable: si el equipo va justo, se quitan primero los efectos más caros ─────────
+const quality = { level: 0, frames: 0, start: 0, done: false, after: performance.now() + 1500 };
+const degrade = [
+  () => gtao && (gtao.enabled = false),
+  () => { renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1)); resize(); },
+  () => { renderer.setPixelRatio(0.8); resize(); },
+];
+function adaptQuality() {
+  if (quality.done || document.hidden || state === 'moving') {
+    quality.frames = 0;
+    quality.start = 0;
+    return;
+  }
+  const now = performance.now();
+  if (now < quality.after) return;
+  if (!quality.start) {
+    quality.start = now;
+    quality.frames = 0;
+    return;
+  }
+  quality.frames++;
+  if (now - quality.start < 1500) return;
+  const fps = (quality.frames * 1000) / (now - quality.start);
+  quality.start = 0;
+  if (fps < 42 && quality.level < degrade.length) degrade[quality.level++]();
+  else quality.done = true;
+  document.body.dataset.quality = quality.level;
+}
+
+// ───────── bucle ─────────
+const clock = new THREE.Clock();
+let t = 0;
+const fwd = V(0, 0, 0);
+const toScreen = V(0, 0, 0);
+let monitorBlur = '';
+// desenfoque de movimiento: dónde estaba el centro de la imagen el fotograma anterior
+const prevAim = V(0, 0, 0);
+const aimNdc = V(0, 0, 0);
+let hasPrevAim = false;
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.1) * timeScale;
+  t += dt;
+  updateTweens(dt);
+  idleFigures(figs, t, dt);
+  desk.tick(t, dt);
+  room.tick(t);
+  ticks.forEach((f) => f(t, dt));
+  sparkles.update(t, camera, renderer);
+  halos.update(t, dt, lightOn ? 0.55 : 1, state === 'focus' ? focused : null);
+  atmos.update(t, camera, renderer, { lampLevel: desk.lampLevel, roomLight: lightOn });
+  if (output.uniforms.uTime) {
+    output.uniforms.uTime.value = motion.reduced ? 0 : t;
+    output.uniforms.tHaze.value = atmos.hazeTexture;
+  }
+
+  // balanceo suave con el ratón cuando estás quieto
+  if (state === 'explore' && !drag) {
+    parallax.lerp(new THREE.Vector2(pointer.inside ? pointer.nx : 0, pointer.inside ? pointer.ny : 0), 1 - Math.exp(-dt * 3));
+    const q = base.quat.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(parallax.y * 0.03, -parallax.x * 0.05, 0, 'YXZ')));
+    camRight.set(1, 0, 0).applyQuaternion(base.quat);
+    camUp.set(0, 1, 0).applyQuaternion(base.quat);
+    goalPos.copy(base.pos).addScaledVector(camRight, -parallax.x * PAR.x).addScaledVector(camUp, -parallax.y * PAR.y);
+    camera.quaternion.slerp(q, 1 - Math.exp(-dt * 8));
+    camera.position.lerp(goalPos, 1 - Math.exp(-dt * 8));
+    // al llegar, se fija del todo (así la pantalla HTML deja de recalcularse cada fotograma)
+    if (camera.quaternion.angleTo(q) < 2e-5) camera.quaternion.copy(q);
+    if (camera.position.distanceToSquared(goalPos) < 1e-10) camera.position.copy(goalPos);
+  } else if (state === 'explore' && drag?.moved) {
+    const q = base.quat.clone().multiply(new THREE.Quaternion().setFromAxisAngle(UP, drag.dx * 0.0016));
+    camera.quaternion.slerp(q, 1 - Math.exp(-dt * 14));
+  }
+
+  // el ratón en el mundo: las mascotas lo miran y lo que se juega (la pista de vóley) lo usa de mano
+  ndc.set(pointer.nx, pointer.ny);
+  raycaster.setFromCamera(ndc, camera);
+  gaze.on = pointer.inside && state !== 'moving';
+  gaze.ray.copy(raycaster.ray);
+  gaze.cam.copy(camera.position);
+  const aimNow = state === 'focus' && !!opened?.aim && opened.aim(raycaster.ray, pointer.inside && !drag);
+  if (aimNow !== aiming) {
+    aiming = aimNow;
+    document.body.classList.toggle('hovering', aimNow || !!hovered);
+  }
+
+  updateCue();
+
+  // hover
+  let it = null;
+  if (pointer.inside && !drag && (state === 'explore' || state === 'zoom') && !panels.isOpen) {
+    ndc.set(pointer.nx, pointer.ny);
+    it = pick();
+  }
+  if (it !== hovered) {
+    hovered = it;
+    document.body.classList.toggle('hovering', !!it);
+    tip.textContent = it?.label ?? '';
+  }
+  tip.classList.toggle('on', !!it);
+  if (it) {
+    // que no se salga por los bordes de la ventana
+    const w = tip.offsetWidth;
+    const h = tip.offsetHeight;
+    let x = pointer.x + 16;
+    let y = pointer.y + 18;
+    if (x + w > window.innerWidth - 8) x = pointer.x - w - 12;
+    if (y + h > window.innerHeight - 8) y = pointer.y - h - 12;
+    tip.style.transform = `translate(${Math.max(8, x)}px, ${Math.max(8, y)}px)`;
+  }
+
+  // los disquetes que dejan las figuras desaparecen al rato
+  for (let i = drops.length - 1; i >= 0; i--) {
+    if (performance.now() - drops[i].born > 25000) {
+      scene.remove(drops[i].root);
+      items.splice(items.indexOf(drops[i]), 1);
+      drops.splice(i, 1);
+    }
+  }
+
+  // la pantalla HTML solo se dibuja cuando miramos hacia ella
+  camera.getWorldDirection(fwd);
+  toScreen.copy(SCREEN.center).sub(camera.position).normalize();
+  const screenVisible = fwd.dot(toScreen) > 0.55;
+
+  // enfoque: lo que miras, nítido; explorando solo se desenfoca lo que queda detrás (la ciudad)
+  if (dof) {
+    const dist = camera.position.distanceTo(aim.p);
+    if (aim.mode === 'item') dof.set(dist, 0.55 * THREE.MathUtils.clamp(dist / 1.3, 0.3, 1), 1); // de cerca, menos desenfoque
+    else if (aim.mode === 'zoom') dof.set(dist, 0, 0);
+    else dof.set(dist, 0.5, 0);
+    dof.update(dt, camera);
+    output.uniforms.tDof.value = dof.pass.blur.texture;
+    // el HTML del monitor también se desenfoca si no es lo que miras
+    const blur = screenVisible ? dof.coc(camera.position.distanceTo(SCREEN.center)) / (2 * renderer.getPixelRatio()) : 0;
+    const css = blur > 0.35 ? `blur(${blur.toFixed(1)}px)` : '';
+    if (css !== monitorBlur) monitor.el.style.filter = monitorBlur = css;
+  }
+
+  if (output.uniforms.uMBlur) {
+    const mb = output.uniforms.uMBlur.value;
+    mb.set(0, 0);
+    if (hasPrevAim && state === 'moving' && dt > 0) {
+      aimNdc.copy(prevAim).project(camera);
+      // (en UV, con un "obturador" de medio fotograma y un tope)
+      mb.set(-aimNdc.x * 0.25, -aimNdc.y * 0.25);
+      if (mb.length() > 0.045) mb.setLength(0.045);
+      if (mb.length() < 0.0015) mb.set(0, 0);
+    }
+    prevAim.copy(camera.position).addScaledVector(fwd, 2);
+    hasPrevAim = true;
+  }
+
+  updateShadows(dt);
+  adaptQuality();
+  composer.render(dt);
+  placeScreen(screenVisible);
+});
+
+// Antes de quitar la pantalla de carga se compilan todos los sombreadores en paralelo (en
+// Windows, la primera visita compila decenas de programas y uno a uno tardaría muchísimo) y se
+// dibuja una vez cada vista: así se suben las texturas ahora y el primer giro no da tirones.
+// (se compilan contra un destino como el de la escena —sin tono ni sRGB—, que cambia el programa;
+// uno aparte y desechable: activar antes de tiempo el de la escena le deja la profundidad vacía)
+{
+  const tmp = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+  try {
+    renderer.setRenderTarget(tmp);
+    await renderer.compileAsync(scene, camera);
+  } catch (e) {
+    console.warn('compileAsync', e);
+  } finally {
+    renderer.setRenderTarget(null);
+    tmp.dispose();
+  }
+}
+for (const v of VIEWS) {
+  const p = v.pose();
+  camera.position.copy(p.pos);
+  camera.quaternion.copy(quatLook(p.pos, p.look));
+  camera.updateMatrixWorld();
+  renderer.shadowMap.needsUpdate = true;
+  composer.render(0.016);
+  await new Promise((r) => requestAnimationFrame(r));
+}
+camera.position.copy(base.pos);
+camera.quaternion.copy(base.quat);
+
+window.__ready = true;
+setTimeout(() => loader.classList.add('off'), 300);
+if (CV.song?.youtube) createMusic(CV.song, { isPhone });
+else $('#btn-music').remove();
+window.room = {
+  halos, scene, camera, items, figs, action, goView, ask, renderer, composer, passes: { gtao, bloom, dof: dof?.pass }, back,
+  get timeScale() {
+    return timeScale;
+  },
+  set timeScale(v) {
+    timeScale = v;
+  },
+  // (para las capturas de prueba: deja la cámara en un sitio y enfoca un punto)
+  peek(p, l) {
+    state = 'focus';
+    aim.p.set(...l);
+    aim.mode = 'item';
+    camera.position.set(...p);
+    camera.lookAt(...l);
+  },
+};
