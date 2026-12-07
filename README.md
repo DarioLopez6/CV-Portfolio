@@ -2,7 +2,7 @@
 
 CV y porfolio interactivo de **Darío López Martínez**, estudiante de 4.º de Ingeniería Informática (mención en Tecnologías de la Información) en la ESI de Ciudad Real, UCLM.
 
-**[Entrar en el cuarto →](https://dariolopez6.github.io/ReStory-CV/)** · [CV en PDF](assets/cv-dario-lopez.pdf) · [GitHub](https://github.com/DarioLopez6)
+**[Entrar en el cuarto →](https://dariolopez6.github.io/CV-Portfolio/)** · [CV en PDF](assets/cv-dario-lopez.pdf) · [GitHub](https://github.com/DarioLopez6)
 
 ![El escritorio del cuarto, de noche: el monitor con el perfil, el PC, el flexo y las figuras de las IAs](assets/og.jpg)
 
@@ -92,7 +92,7 @@ El CV en PDF (`assets/cv-dario-lopez.pdf`) está hecho con esos mismos datos, pe
 
 ## Despliegue
 
-GitHub Pages, desde la rama `main` y la carpeta raíz (el archivo `.nojekyll` evita que Pages procese el sitio). La dirección `https://dariolopez6.github.io/ReStory-CV/` está escrita en las etiquetas de vista previa de `index.html` y en el QR del PDF: si el repositorio cambia de nombre, hay que cambiarla en los dos sitios.
+GitHub Pages, desde la rama `main` y la carpeta raíz (el archivo `.nojekyll` evita que Pages procese el sitio). La dirección `https://dariolopez6.github.io/CV-Portfolio/` está escrita en las etiquetas de vista previa de `index.html` y en el QR del PDF: si el repositorio cambia de nombre, hay que cambiarla en los dos sitios.
 
 ## Créditos
 
