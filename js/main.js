@@ -35,6 +35,26 @@ if (document.fonts) {
   ]);
 }
 
+// Una pestaña que se abre escondida puede empezar midiendo 0 × 0: con eso la cámara sale con NaN, el
+// ordenador se toma por un móvil y el cuarto no llega a cargar. Se espera a que la ventana tenga tamaño.
+if (!window.innerWidth || !window.innerHeight) {
+  await new Promise((ok) => {
+    const check = () => {
+      if (!window.innerWidth || !window.innerHeight) return;
+      removeEventListener('resize', check);
+      document.removeEventListener('visibilitychange', check);
+      clearInterval(poll);
+      ok();
+    };
+    addEventListener('resize', check);
+    document.addEventListener('visibilitychange', check);
+    const poll = setInterval(check, 250);
+  });
+  // si la espera fue larga, el aviso de la pantalla de carga ya habrá dado la carga por fallida
+  const p = loader.querySelector('p');
+  if (p && /No ha cargado/.test(p.textContent)) p.innerHTML = 'preparando los gráficos (la primera vez tarda un poco)<span>...</span>';
+}
+
 // el PDF del CV: si todavía no está subido, el botón enseña el CV en texto en vez de dar un 404
 if (CV.cvPdf && CV.cvPdf !== '#') {
   fetch(CV.cvPdf, { method: 'HEAD' })
@@ -42,6 +62,25 @@ if (CV.cvPdf && CV.cvPdf !== '#') {
       if (!r.ok) CV.cvPdf = null;
     })
     .catch(() => (CV.cvPdf = null));
+}
+
+// el icono de la pestaña (la placa de gato) guiña un ojo de vez en cuando
+{
+  const icon = document.querySelector('link[rel="icon"][type="image/svg+xml"]');
+  if (icon && !motion.reduced) {
+    const open = icon.href;
+    const wink = open.replace('favicon.svg', 'favicon-guino.svg');
+    new Image().src = wink; // precargado, para que el guiño no espere a la red
+    const next = () =>
+      setTimeout(() => {
+        icon.href = wink;
+        setTimeout(() => {
+          icon.href = open;
+          next();
+        }, 650);
+      }, 11000 + Math.random() * 9000);
+    next();
+  }
 }
 
 // ───────── renderer ─────────
@@ -52,7 +91,7 @@ try {
 } catch (e) {
   // sin WebGL no hay cuarto, pero lo esencial para contactar sí (y los avisos de carga ya no hacen falta)
   window.__ready = 'sin-3d';
-  loader.firstElementChild.innerHTML = `<b>${CV.name}</b><p>${CV.role} · ${CV.uni}</p><p>Tu navegador no puede mostrar el cuarto en 3D (WebGL).<br>Escríbeme a <a href="mailto:${CV.email}">${CV.email}</a>${CV.phone ? ` o llámame al ${CV.phone}` : ''}.<br>Mi código está en <a href="${CV.github}">${CV.github.replace('https://', '')}</a>.</p>`;
+  loader.firstElementChild.innerHTML = `${CV.photo ? `<img class="ld-photo" src="${CV.photo.face}" alt="">` : ''}<b>${CV.name}</b><p>${CV.role} · ${CV.center ? `${CV.center} · ` : ''}${CV.uni}</p><p>Tu navegador no puede mostrar el cuarto en 3D (WebGL).<br>Escríbeme a <a href="mailto:${CV.email}">${CV.email}</a>${CV.phone ? ` o llámame al ${CV.phone}` : ''}.<br>Mi código está en <a href="${CV.github}">${CV.github.replace('https://', '')}</a>.</p>`;
   throw e;
 }
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
@@ -77,6 +116,17 @@ const items = [];
 const ticks = [];
 const room = buildRoom(scene);
 const desk = buildDesk(scene, CV, items);
+// el interruptor de la mesa: en OFF las IAs contestan sin salir del soporte. Se recuerda entre visitas
+// y, si el sistema pide menos movimiento, empieza apagado
+const IAS_KEY = 'restory-ias';
+let iasOn = !motion.reduced;
+try {
+  const saved = localStorage.getItem(IAS_KEY);
+  if (saved) iasOn = saved === 'on';
+} catch {
+  /* sin almacenamiento: vale lo de por defecto */
+}
+desk.setIaSwitch(iasOn, true);
 const figs = buildFigures(scene, items);
 buildShowcase(scene, CV, items, ticks);
 buildBedWall(scene, CV, items, ticks);
@@ -362,6 +412,7 @@ async function zoomMonitor() {
     return;
   }
   if (view !== 0) await goView(0);
+  if (!logrosEl.hidden) closeLogros();
   state = 'moving';
   const c = SCREEN.center;
   const aspect = window.innerWidth / window.innerHeight;
@@ -405,6 +456,18 @@ async function action(a, srcItem = null) {
     if (desk.toggleLamp()) unlock('flexo');
     return;
   }
+  if (a === 'iaswitch') {
+    iasOn = !iasOn;
+    desk.setIaSwitch(iasOn);
+    try {
+      localStorage.setItem(IAS_KEY, iasOn ? 'on' : 'off');
+    } catch {
+      /* sin almacenamiento: dura lo que la visita */
+    }
+    if (hovered?.key === 'iaswitch') tip.textContent = hovered.label;
+    toast(iasOn ? 'aiOn' : 'aiOff', `Animaciones de las IAs: ${iasOn ? 'ON' : 'OFF'}`, iasOn ? 'Al preguntar, una irá al monitor con la respuesta' : 'Contestarán sin salir del soporte', 'ias');
+    return;
+  }
   if (a === 'monitor') return zoomMonitor();
   if (type === 'fig') return wakeFigure(a.split(':')[1]);
   monitor.closeFull();
@@ -429,7 +492,7 @@ async function action(a, srcItem = null) {
 
 // ───────── descubrir: destellos sobre lo que no has abierto, contador y logro al final ─────────
 const sparkles = createSparkles(scene);
-const NOT_COUNTED = /^(monitor|lamp|light|github|zoom|text|fig:)/;
+const NOT_COUNTED = /^(monitor|lamp|light|github|zoom|text|fig:|iaswitch)/;
 const foundKeys = [...new Set(items.filter((it) => !NOT_COUNTED.test(it.key)).map((it) => it.key))];
 {
   // un destello por cosa y por vista, en la esquina de arriba (vista desde la silla) del objeto más alto
@@ -456,22 +519,34 @@ const foundKeys = [...new Set(items.filter((it) => !NOT_COUNTED.test(it.key)).ma
 const foundEl = $('#found');
 const toastEl = $('#toast');
 // los avisos van en cola: si se desbloquean dos cosas a la vez, salen una detrás de otra
+// los que llevan id (el del interruptor) no se apilan: si ya está en pantalla o esperando, se cambia por el nuevo
 const toasts = [];
-let toastBusy = false;
-function toast(icon, title, text) {
-  toasts.push({ icon, title, text });
-  if (!toastBusy) nextToast();
+let toastNow = null;
+let toastTimer = 0;
+function toast(icon, title, text, id = null) {
+  const t = { icon, title, text, id };
+  if (id && toastNow?.id === id) return showToast(t);
+  const i = id ? toasts.findIndex((x) => x.id === id) : -1;
+  if (i >= 0) toasts[i] = t;
+  else toasts.push(t);
+  if (!toastNow) nextToast();
+}
+function showToast(t) {
+  toastNow = t;
+  toastEl.innerHTML = `${ICONS[t.icon] ?? ''}<div><b>${t.title}</b><span>${t.text}</span></div>`;
+  toastEl.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toastEl.classList.remove('on');
+    toastTimer = setTimeout(() => {
+      toastNow = null;
+      nextToast();
+    }, 450);
+  }, 3600);
 }
 function nextToast() {
   const t = toasts.shift();
-  toastBusy = !!t;
-  if (!t) return;
-  toastEl.innerHTML = `${ICONS[t.icon] ?? ''}<div><b>${t.title}</b><span>${t.text}</span></div>`;
-  toastEl.classList.add('on');
-  setTimeout(() => {
-    toastEl.classList.remove('on');
-    setTimeout(nextToast, 450);
-  }, 3600);
+  if (t) showToast(t);
 }
 // cuánto del cuarto has abierto, en porcentaje y con su barra
 function syncFound(bump = false) {
@@ -725,8 +800,8 @@ async function answer(q, id) {
   const { name, color } = FIGURES[id];
   monitor.push({ typing: true, name, color });
   const reply = () => monitor.replaceTyping({ fig: true, name, color, text: q.a, action: q.action, actionLabel: q.label });
-  // si no se puede ver la mesa (otra pared, una ficha abierta...), contesta sin salir
-  const canWatch = view === 0 && (state === 'explore' || state === 'zoom') && !panels.isOpen && !monitor.fullOpen && !motion.reduced && !document.hidden;
+  // si no se puede ver la mesa (otra pared, una ficha abierta...) o el interruptor está en OFF, contesta sin salir
+  const canWatch = iasOn && view === 0 && (state === 'explore' || state === 'zoom') && !panels.isOpen && !monitor.fullOpen && !document.hidden;
   if (!canWatch) {
     await wait(1.2);
     reply();
@@ -899,6 +974,7 @@ function resize() {
     camera.position.copy(base.pos);
   }
   document.body.classList.toggle('phone', isPhone());
+  desk.setTapArea(isPhone());
 }
 window.addEventListener('resize', resize);
 resize();
@@ -1104,7 +1180,7 @@ camera.quaternion.copy(base.quat);
 
 window.__ready = true;
 setTimeout(() => loader.classList.add('off'), 300);
-if (CV.song?.youtube) createMusic(CV.song, { isPhone });
+if (CV.song?.src) createMusic(CV.song, { isPhone });
 else $('#btn-music').remove();
 window.room = {
   halos, scene, camera, items, figs, action, goView, ask, renderer, composer, passes: { gtao, bloom, dof: dof?.pass }, back,

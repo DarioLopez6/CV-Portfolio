@@ -8,7 +8,7 @@ export const OS_H = 508;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const real = (h) => h && h !== '#';
 
-// Avatar pixelado (el mismo que en la hoja de personaje)
+// Avatar pixelado (el mismo que en la hoja de personaje): sale si no hay foto en data.js
 // Iconos de píxel para los logros
 const AVATAR = (() => {
   const rows = ['..hhhhhh..', '.hhhhhhhh.', 'hhsssssshh', 'hsseessesh', 'hsssssssss', '.sssmmsss.', '..ssssss..', '.cccccccc.', 'cccccccccc', 'cccccccccc'];
@@ -47,11 +47,11 @@ function osHTML(cv) {
       <header class="win-h"><span>perfil.exe</span><i></i><i></i><i></i></header>
       <div class="pf">
         <div class="pf-top">
-          <div class="pf-av">${AVATAR}</div>
+          <div class="pf-av${cv.photo?.face ? ' photo' : ''}">${cv.photo?.face ? `<img src="${esc(cv.photo.face)}" alt="Foto de ${esc(cv.name)}" draggable="false">` : AVATAR}</div>
           <div>
             <h1>${esc(cv.name)}</h1>
             <p class="pf-role">${esc(cv.role)}</p>
-            <p class="pf-meta">${esc(cv.uni)} · ${esc(cv.course)} · ${esc(cv.city)}</p>
+            <p class="pf-meta">${cv.center ? `${esc(cv.center)} · ` : ''}${esc(cv.uni)} · ${esc(cv.course)} · ${esc(cv.city)}</p>
           </div>
         </div>
         <p class="pf-status${cv.available.open ? ' on' : ''}"><i></i>${esc(cv.available.pill ?? cv.available.text)}</p>

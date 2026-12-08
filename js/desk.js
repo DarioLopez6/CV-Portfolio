@@ -514,63 +514,33 @@ export function buildDesk(scene, cv, items) {
   items.push({ key: 'contact', root: phone, label: 'Móvil · contacto' });
 
   // ───────── CV impreso con un clip ─────────
-  // (una hoja A4 de verdad, maquetada como el PDF y con los datos de data.js: 3 px por milímetro)
+  // la hoja es el propio PDF (cv.cvSheet: la misma página en imagen, 3 px por milímetro); mientras carga,
+  // o si no está, un boceto de su maqueta: la columna negra con su filo rojo y el nombre
   const cvTex = canvasTex(630, 891, (ctx, W, H) => {
-    ctx.fillStyle = '#f7f5ef';
+    ctx.fillStyle = '#fbfaf7';
     ctx.fillRect(0, 0, W, H);
-    const L = 46;
-    const R = W - 46;
-    let y = 74;
-    const wrap = (text, size, weight, color, lh = size * 1.35, max = R - L) => {
-      font(ctx, size, weight, F.sans);
-      ctx.fillStyle = color;
-      let ln = '';
-      for (const w of String(text).split(' ')) {
-        const t = ln ? `${ln} ${w}` : w;
-        if (ctx.measureText(t).width > max && ln) {
-          ctx.fillText(ln, L, y);
-          y += lh;
-          ln = w;
-        } else ln = t;
-      }
-      if (ln) {
-        ctx.fillText(ln, L, y);
-        y += lh;
-      }
-    };
-    const section = (title) => {
-      y += 16;
-      font(ctx, 17, 700, F.sans);
-      ctx.fillStyle = '#4338c9';
-      ctx.fillText(title, L, y);
-      ctx.fillRect(L, y + 7, R - L, 2);
-      y += 30;
-    };
-    font(ctx, 36, 700, F.sans);
-    ctx.fillStyle = '#16142a';
-    ctx.fillText((cv.fullName ?? cv.name).toUpperCase(), L, y);
-    y += 30;
-    wrap(`Estudiante de ${cv.course.replace(' curso', '')} de Ingeniería Informática · ${cv.focus}`, 17, 600, '#4338c9');
-    wrap([cv.city, cv.email, cv.phone, cv.github.replace('https://', '')].filter(Boolean).join('  ·  '), 13, 400, '#55536a');
-    section('PERFIL');
-    wrap(cv.about[0], 13.5, 400, '#33314a', 19);
-    section('PROYECTOS');
-    for (const p of cv.projects) {
-      wrap(`${p.name} · ${p.title ?? p.short} (${p.year})`, 14, 700, '#24223a', 19);
-      wrap(p.mine, 13, 400, '#55536a', 18);
-      y += 4;
-    }
-    section('LOGROS');
-    for (const a of cv.achievements) wrap(a.title + (a.year ? ` (${a.year})` : ''), 13.5, 600, '#24223a', 20);
-    section('FORMACIÓN');
-    for (const e of cv.education.slice().reverse()) {
-      wrap(`${e.title} · ${e.dates}`, 13.5, 700, '#24223a', 19);
-      wrap(e.place, 13, 400, '#55536a', 20);
-    }
-    section('STACK E IDIOMAS');
-    wrap(cv.skills.filter((s) => s.group !== 'Base académica y entornos').map((s) => s.name).join(' · '), 13, 400, '#33314a', 18);
-    wrap(cv.languages.map((l) => `${l.name}: ${l.level}`).join(' · '), 13, 400, '#33314a', 18);
+    ctx.fillStyle = '#1a1a1d';
+    ctx.fillRect(0, 0, 198, H);
+    ctx.fillStyle = '#c8102e';
+    ctx.fillRect(194, 0, 4, H);
+    const [first, ...rest] = (cv.fullName ?? cv.name).toUpperCase().split(' ');
+    let size = 34;
+    font(ctx, size, 700, F.sans);
+    while (ctx.measureText(`${first} ${rest.join(' ')}`).width > W - 262 && size > 20) font(ctx, --size, 700, F.sans);
+    ctx.fillStyle = '#141416';
+    ctx.fillText(first, 226, 70);
+    ctx.fillStyle = '#c8102e';
+    ctx.fillText(rest.join(' '), 226 + ctx.measureText(`${first} `).width, 70);
   });
+  if (cv.cvSheet) {
+    const img = new Image();
+    img.onload = () => {
+      const ctx = cvTex.image.getContext('2d');
+      ctx.drawImage(img, 0, 0, cvTex.image.width, cvTex.image.height);
+      cvTex.needsUpdate = true;
+    };
+    img.src = cv.cvSheet;
+  }
   const cvG = group(g, [-0.44, T, -1.2], [0, 0.14, 0], [0.9, 1, 0.9]);
   // papel mate de verdad (Lambert: sin brillo especular), que con el flexo tan cerca hacía de espejo,
   // y con un pelín de luz propia: con el flexo apagado, si no, la hoja casi no se ve
@@ -627,6 +597,146 @@ export function buildDesk(scene, cv, items) {
     strip.userData.noHalo = true;
   }
 
+  // ───────── interruptor de las IAs: una cajita en la mesa, a la derecha del soporte ─────────
+  // El de toda la vida de las regletas: un basculante rojo en su marco cuadrado, sobre una cajita blanca
+  // con la cara inclinada hacia la silla. En ON (apretado por la «I») se enciende en rojo y las figuras
+  // salen de la peana a por cada respuesta y se meten en la pantalla; en OFF (apretado por la «O») se
+  // apaga, aunque el botón sigue siendo rojo, y contestan sin moverse de su sitio. Por detrás le sale el
+  // cable que va al soporte: es lo que enciende y apaga.
+  const BOX = { w: 0.052, d: 0.048, hf: 0.016, hb: 0.046 };
+  const SW = { x: STAND.x + 0.17 + 0.046, z: STAND.front + 0.01 };
+  const yaw = Math.atan2(0 - SW.x, -0.31 - SW.z);
+  const swG = group(g, [SW.x, T, SW.z], [0, yaw, 0]);
+  // la caja, de perfil: un trapecio con las esquinas redondeadas, extruido a lo ancho
+  const prof = new THREE.Shape();
+  {
+    const r = 0.004;
+    const f = BOX.d / 2;
+    const b = -BOX.d / 2;
+    const len = Math.hypot(BOX.d, BOX.hb - BOX.hf);
+    const ux = -BOX.d / len;
+    const uy = (BOX.hb - BOX.hf) / len;
+    prof.moveTo(b + r, 0);
+    prof.lineTo(f - r, 0);
+    prof.quadraticCurveTo(f, 0, f, r);
+    prof.lineTo(f, BOX.hf - r);
+    prof.quadraticCurveTo(f, BOX.hf, f + ux * r, BOX.hf + uy * r);
+    prof.lineTo(b - ux * r, BOX.hb - uy * r);
+    prof.quadraticCurveTo(b, BOX.hb, b, BOX.hb - r);
+    prof.lineTo(b, r);
+    prof.quadraticCurveTo(b, 0, b + r, 0);
+  }
+  const plastic = mat('#e9e6df', { roughness: 0.4 });
+  add(swG, extrude(prof, BOX.w - 0.004, 0.002), plastic, [0, 0.002, 0], [0, -Math.PI / 2, 0]);
+  // la cara inclinada: aquí van el marco, el hueco y el basculante (+z de la cara = hacia la silla)
+  const SLOPE = Math.atan2(BOX.hb - BOX.hf, BOX.d);
+  const face = group(swG, [0, 0.002 + (BOX.hf + BOX.hb) / 2 + 0.002 * Math.cos(SLOPE), 0.002 * Math.sin(SLOPE)], [SLOPE, 0, 0]);
+  const flat = [-Math.PI / 2, 0, 0];
+  const bezelShape = roundedRect(0.032, 0.026, 0.004);
+  bezelShape.holes.push(roundedRect(0.0245, 0.0185, 0.002));
+  add(face, extrude(bezelShape, 0.0024, 0.0007), mat('#131317', { roughness: 0.3, metalness: 0.1 }), [0, 0.0012, 0], flat).castShadow = false;
+  add(face, new THREE.PlaneGeometry(0.0245, 0.0185), mat('#050506', { roughness: 1 }), [0, 0.0002, 0], flat).castShadow = false;
+  // el basculante: rojo translúcido, con la «O» arriba y la «I» abajo en relieve
+  const TILT = 0.2;
+  const rocker = group(face, [0, 0.0006, 0]);
+  const rockerMat = new THREE.MeshPhysicalMaterial({ color: '#b3121b', roughness: 0.28, clearcoat: 0.7, clearcoatRoughness: 0.2, emissive: '#ff0a06', emissiveIntensity: 0 });
+  add(rocker, rbox(0.0225, 0.0052, 0.0168, 0.0016), rockerMat, [0, 0.0026, 0]).castShadow = false;
+  const glyphTex = canvasTex(128, 96, (ctx, W, H) => {
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 7;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.ellipse(W / 2, H * 0.27, 10, 12, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(W / 2, H * 0.6);
+    ctx.lineTo(W / 2, H * 0.84);
+    ctx.stroke();
+  });
+  const glyphOff = new THREE.Color(0.62, 0.22, 0.22);
+  const glyphOn = new THREE.Color(2.0, 0.62, 0.52);
+  const glyphMat = new THREE.MeshBasicMaterial({ map: glyphTex, color: glyphOff.clone(), transparent: true, depthWrite: false, toneMapped: false });
+  const glyphs = add(rocker, new THREE.PlaneGeometry(0.02, 0.015), glyphMat, [0, 0.0054, 0], flat);
+  glyphs.castShadow = false;
+  glyphs.userData.noHalo = true;
+  // el resplandor rojo que suelta sobre el marco y la caja cuando está encendido (sin luz real: un degradado)
+  const swGlowTex = canvasTex(128, 128, (ctx, W, H) => {
+    const gr = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, W / 2);
+    gr.addColorStop(0, 'rgba(255,30,20,0.9)');
+    gr.addColorStop(0.35, 'rgba(255,20,14,0.32)');
+    gr.addColorStop(1, 'rgba(255,10,8,0)');
+    ctx.fillStyle = gr;
+    ctx.fillRect(0, 0, W, H);
+  });
+  const swGlow = add(face, new THREE.PlaneGeometry(0.075, 0.062), new THREE.MeshBasicMaterial({ map: swGlowTex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }), [0, 0.0062, 0], flat);
+  swGlow.castShadow = swGlow.receiveShadow = false;
+  swGlow.userData.noHalo = true;
+  swGlow.raycast = () => {};
+  // el cable: sale por detrás de la caja y va por la mesa hasta un conector en el lado del soporte
+  const toDesk = (x, y, z) => [SW.x + x * Math.cos(yaw) + z * Math.sin(yaw), T + y, SW.z - x * Math.sin(yaw) + z * Math.cos(yaw)];
+  const swCable = mat('#e3e0d9', { roughness: 0.5 });
+  const plugX = STAND.x + 0.17 + 0.006;
+  add(g, tube([toDesk(0, 0.011, -BOX.d / 2 - 0.001), toDesk(0, 0.005, -BOX.d / 2 - 0.013), [SW.x - 0.016, T + 0.0028, -1.565], [plugX + 0.02, T + 0.0028, -1.598], [plugX + 0.006, T + 0.0055, -1.6]], 0.0022, 48, 8), swCable).castShadow = false;
+  add(g, rbox(0.012, 0.011, 0.01, 0.002), mat('#cfcac0', { roughness: 0.45 }), [plugX, T + 0.0055, -1.6]);
+  // un pósit pegado al escalón de atrás, al lado de la cajita, que dice a boli si está en ON o en OFF.
+  // Es parte del interruptor (pincharlo también lo cambia); va de cara al cuarto, no girado
+  const noteTex = (on) => canvasTex(256, 256, (ctx, W, H) => {
+    ctx.fillStyle = '#ffe873';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(150,110,0,0.1)'; // la tira de pegamento
+    ctx.fillRect(0, 0, W, 44);
+    const shade = ctx.createLinearGradient(0, H * 0.55, 0, H); // la parte despegada, un poco en sombra
+    shade.addColorStop(0, 'rgba(120,90,0,0)');
+    shade.addColorStop(1, 'rgba(120,90,0,0.18)');
+    ctx.fillStyle = shade;
+    ctx.fillRect(0, H * 0.55, W, H * 0.45);
+    noise(ctx, W, H, 2500, on ? 3 : 4, 'rgba(120,90,0,', 'rgba(255,255,255,', 0.05, 1.2);
+    ctx.translate(W / 2, H / 2 - 6);
+    ctx.rotate(-0.05);
+    ctx.fillStyle = ctx.strokeStyle = '#1d2b6b';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    font(ctx, 48, 400, F.hand);
+    ctx.fillText('animaciones', 0, -50);
+    font(ctx, 112, 400, F.hand);
+    ctx.fillText(on ? 'ON' : 'OFF', 0, 30);
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(on ? -56 : -80, 86);
+    ctx.quadraticCurveTo(0, 96, on ? 60 : 84, 82);
+    ctx.stroke();
+  });
+  const noteOn = noteTex(true);
+  const noteOff = noteTex(false);
+  const noteMat = mat('#ffffff', { map: noteOn, roughness: 0.85 });
+  // 5 × 5 cm, pegado arriba y con la parte de abajo un poco despegada
+  const NOTE = 0.05;
+  const noteGeo = new THREE.PlaneGeometry(NOTE, NOTE, 1, 10);
+  const np = noteGeo.attributes.position;
+  for (let i = 0; i < np.count; i++) {
+    const t = Math.max(0, (NOTE / 2 - np.getY(i)) / NOTE - 0.3) / 0.7;
+    np.setZ(i, 0.004 * t * t);
+  }
+  noteGeo.computeVertexNormals();
+  // de la cara del escalón de atrás (en la mesa) al grupo del interruptor, que está girado
+  const noteAt = new THREE.Vector3(STAND.x + 0.13 - SW.x, 0.048, STAND.back + 0.0558 - SW.z).applyAxisAngle(new THREE.Vector3(0, 1, 0), -yaw);
+  const note = add(swG, noteGeo, noteMat, noteAt.toArray(), [0, -yaw, 0]);
+  note.castShadow = false;
+  // en el móvil la cajita se queda pequeña: ahí una caja invisible algo mayor hace de zona de toque
+  // (no llega a Perplexity ni a ChatGPT). Ni se pinta ni cuenta para el halo
+  const tapArea = add(swG, new THREE.BoxGeometry(0.075, 0.06, 0.07), new THREE.MeshBasicMaterial({ visible: false }), [0, 0.03, 0.006]);
+  tapArea.castShadow = tapArea.receiveShadow = false;
+  tapArea.visible = false;
+  const iaSwitch = { target: 1, level: 1, flick: 0 };
+  items.push({
+    key: 'iaswitch',
+    root: swG,
+    get label() {
+      return `Interruptor · animaciones de las IAs (${iaSwitch.target ? 'ON' : 'OFF'})`;
+    },
+  });
+
   // ───────── bandeja de respuestas: aquí dejan las figuras los disquetes ─────────
   const tray = group(g, [TRAY.x, T, TRAY.z], [0, -0.12, 0]);
   const trayMat = mat('#20212b', { roughness: 0.35, metalness: 0.55 });
@@ -669,6 +779,17 @@ export function buildDesk(scene, cv, items) {
     get lampOn() {
       return !!lamp.target;
     },
+    // el interruptor de las IAs (al cargar, sin animar la palanca)
+    setIaSwitch(on, instant = false) {
+      iaSwitch.target = on ? 1 : 0;
+      if (instant) iaSwitch.level = iaSwitch.target;
+      else if (on) iaSwitch.flick = 0.2; // al encender, la lamparita de dentro titubea un instante
+      noteMat.map = on ? noteOn : noteOff;
+    },
+    // la zona de toque grande del interruptor, solo en el móvil
+    setTapArea(on) {
+      tapArea.visible = on;
+    },
     // para el cono de luz visible (atmos.js): el foco y cuánto está encendido ahora mismo
     lampSpot: lampLight,
     get lampLevel() {
@@ -676,6 +797,21 @@ export function buildDesk(scene, cv, items) {
     },
     tick(t, dt) {
       rgbTime.value = t;
+      // el basculante salta en una décima y se enciende (o se apaga) con él
+      if (iaSwitch.level !== iaSwitch.target) {
+        iaSwitch.level += (iaSwitch.target - iaSwitch.level) * Math.min(1, dt * 26);
+        if (Math.abs(iaSwitch.target - iaSwitch.level) < 0.002) iaSwitch.level = iaSwitch.target;
+      }
+      rocker.rotation.x = THREE.MathUtils.lerp(-TILT, TILT, iaSwitch.level);
+      let lit = iaSwitch.level;
+      if (iaSwitch.flick > 0) {
+        iaSwitch.flick -= dt;
+        lit *= 0.45 + 0.55 * Math.abs(Math.sin(t * 70));
+      }
+      rockerMat.emissiveIntensity = lit * 1.25;
+      glyphMat.color.copy(glyphOff).lerp(glyphOn, lit);
+      swGlow.material.opacity = lit * 0.5;
+      swGlow.visible = lit > 0.01;
       steam.forEach((sp, i) => {
         const k = (t * 0.22 + i / steam.length) % 1;
         sp.position.set(Math.sin(t * 1.1 + i * 2.3) * 0.012 * k, 0.1 + k * 0.17, Math.cos(t * 0.9 + i) * 0.006 * k);

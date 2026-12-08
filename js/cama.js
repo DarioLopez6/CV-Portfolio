@@ -2,7 +2,7 @@
 // Sheldon, el peluche de Goku y el portátil. Todo con formas suaves y materiales de tela o pelo
 // (brillo de terciopelo), nada de dibujos planos.
 import * as THREE from 'three';
-import { mat, glow, add, group, rbox, cyl, sphere, canvasTex, noise, tube, F, font, fitText, rng, motion, gaze } from './lib.js';
+import { mat, glow, add, group, rbox, cyl, sphere, canvasTex, noise, tube, F, font, fitText, rng, motion, gaze, woodTex, barPull } from './lib.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { blob, bumps, surface, ISO } from './blob.js';
 
@@ -1048,14 +1048,16 @@ function rhythmScreen(canvas, tex) {
 
 export function buildTvCorner(parent, pos, ticks) {
   const g = group(parent, pos);
-  const wood = mat('#5a4031', { roughness: 0.55 });
+  const wood = mat('#ffffff', { map: woodTex('#5a4031', 41), roughness: 0.5 });
   const dark = mat('#17161b', { roughness: 0.5 });
   // mueble bajo con hueco abierto y un cajón
   for (const [x, z] of [[-0.34, -0.15], [0.34, -0.15], [-0.34, 0.15], [0.34, 0.15]]) add(g, cyl(0.012, 0.009, 0.05, 12), dark, [x, 0.025, z]);
   add(g, rbox(0.76, 0.36, 0.36, 0.012), wood, [0, 0.23, 0]);
   add(g, new THREE.BoxGeometry(0.36, 0.15, 0.3), mat('#0f0e12', { roughness: 0.8 }), [-0.17, 0.2, 0.035]);
-  add(g, rbox(0.34, 0.15, 0.012, 0.004), mat('#634636', { roughness: 0.5 }), [0.19, 0.2, 0.185]);
-  add(g, rbox(0.1, 0.012, 0.016, 0.005), mat('#c9ccd6', { metalness: 0.8, roughness: 0.3 }), [0.19, 0.24, 0.195]);
+  add(g, rbox(0.34, 0.15, 0.012, 0.004), mat('#ffffff', { map: woodTex('#634636', 42), roughness: 0.45 }), [0.19, 0.2, 0.185]);
+  barPull(g, [0.19, 0.245, 0.191], 0.1, mat('#c9ccd6', { metalness: 0.8, roughness: 0.3 }));
+  // el canto del hueco: un marco fino de la misma madera, para que no parezca un agujero recortado
+  for (const y of [0.125, 0.275]) add(g, rbox(0.36, 0.008, 0.012, 0.003), wood, [-0.17, y, 0.182]);
   // la PS4, dentro del hueco
   const ps4 = group(g, [-0.17, 0.127, 0.04]);
   add(ps4, rbox(0.28, 0.039, 0.2, 0.012), mat('#111114', { roughness: 0.32 }), [0, 0.0195, 0]);

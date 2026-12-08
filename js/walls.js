@@ -1,7 +1,8 @@
 // Las otras tres paredes: vitrina de proyectos (derecha), cama y pósters (detrás)
 // y la pared de formación con la hoja de personaje (izquierda).
 import * as THREE from 'three';
-import { mat, glow, add, group, rbox, cyl, sphere, canvasTex, noise, roundedRect, extrude, tube, lathe, F, font, fitText, rng, motion, gaze } from './lib.js';
+import { mat, glow, add, group, rbox, cyl, sphere, canvasTex, noise, roundedRect, extrude, tube, lathe, F, font, fitText, rng, motion, gaze, woodTex, barPull } from './lib.js';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ROOM } from './room.js';
 import { catSVG, dogSVG, CAT_COATS, DOG_COATS } from './pets.js';
 import { buildVolley } from './volley.js';
@@ -164,14 +165,26 @@ export function buildShowcase(scene, cv, items, ticks) {
   const body = mat('#1b1c26', { roughness: 0.42, metalness: 0.2 });
   const metal = mat('#7d8096', { metalness: 0.75, roughness: 0.32 });
 
-  // aparador bajo, con una puerta por hueco
+  // aparador bajo, con una puerta por hueco: lacado pizarra (con su grano fino), cada puerta con su panel
+  // en relieve y un tirador de barra
+  const lacquer = (c, seed) => mat('#ffffff', {
+    map: canvasTex(256, 256, (ctx, Wd, Hd) => {
+      ctx.fillStyle = c;
+      ctx.fillRect(0, 0, Wd, Hd);
+      noise(ctx, Wd, Hd, 9000, seed, 'rgba(0,0,0,', 'rgba(255,255,255,', 0.05, 1.4);
+    }),
+    roughness: 0.42,
+    metalness: 0.1,
+  });
   add(wall, rbox(W + 0.02, 0.05, 0.38, 0.006), mat('#0d0e14', { roughness: 0.8 }), [0, 0.025, 0.2]);
-  add(wall, rbox(W + 0.06, 0.47, 0.42, 0.012), mat('#232431', { roughness: 0.5 }), [0, 0.285, 0.21]);
-  const door = mat('#2a2b3a', { roughness: 0.38, metalness: 0.15 });
+  add(wall, rbox(W + 0.06, 0.47, 0.42, 0.012), lacquer('#42465f', 31), [0, 0.285, 0.21]);
+  const door = lacquer('#4b4f6c', 32);
+  const panel = lacquer('#3f435e', 33);
   for (let i = 0; i < n; i++) {
     const x = (i - (n - 1) / 2) * bw;
     add(wall, rbox(bw - 0.012, 0.41, 0.014, 0.005), door, [x, 0.29, 0.425]);
-    add(wall, rbox(0.12, 0.01, 0.016, 0.004), metal, [x, 0.455, 0.436]);
+    add(wall, rbox(bw - 0.07, 0.33, 0.006, 0.003), panel, [x, 0.27, 0.4335]);
+    barPull(wall, [x, 0.462, 0.432], 0.12, metal);
   }
 
   // la vitrina: n huecos en fila, cada uno con su lámina, su peana y su placa arriba
@@ -824,29 +837,177 @@ function petraker(g, p, ticks) {
 
 const BUILDERS = { computerror, standee: computerror, register, petraker };
 
+// El edredón: una malla que se dobla sobre los cantos del colchón, cuelga con pliegues que crecen hacia
+// abajo y acaba en un dobladillo enrollado (así se ve gordito). Por la cabeza solo se curva hasta el
+// colchón, y por detrás apenas baja, que está la pared.
+function duvetGeometry({ x0, x1, hw, top, hem, mattress, r = 0.05, rBack = 0.015, rHead = 0.03, roll = 0.012 }) {
+  const arcOf = (rr) => (Math.PI / 2) * rr;
+  // e = cuánto has pasado del canto → [hacia fuera, hacia abajo]
+  const edge = (e, rr, D) => {
+    if (e <= 0) return [0, 0];
+    const arc = arcOf(rr);
+    if (e < arc) return [rr * Math.sin(e / rr), rr * (1 - Math.cos(e / rr))];
+    if (e < arc + D) return [rr, rr + (e - arc)];
+    const a = Math.min(Math.PI, (e - arc - D) / roll);
+    return [rr - roll * (1 - Math.cos(a)), rr + D + roll * Math.sin(a)];
+  };
+  const drop = top - hem - r;
+  const dHead = Math.max(0.005, top - mattress - rHead - roll);
+  const dBack = 0.03;
+  const len = (rr, D) => arcOf(rr) + D + Math.PI * roll;
+  const W = x1 - x0;
+  const u0 = -len(r, drop);
+  const u1 = W + len(rHead, dHead);
+  const v0 = -len(rBack, dBack);
+  const v1 = 2 * hw + len(r, drop);
+  const SU = 170;
+  const SV = 100;
+  const geo = new THREE.PlaneGeometry(1, 1, SU, SV);
+  const pos = geo.attributes.position;
+  const full = r + drop;
+  for (let iy = 0; iy <= SV; iy++) {
+    for (let ix = 0; ix <= SU; ix++) {
+      const u = u0 + ((u1 - u0) * ix) / SU;
+      const v = v0 + ((v1 - v0) * iy) / SV;
+      let x;
+      let z;
+      let dx = 0;
+      let dz = 0;
+      if (u < 0) {
+        const [o, d] = edge(-u, r, drop);
+        x = x0 - o;
+        dx = d;
+      } else if (u > W) {
+        const [o, d] = edge(u - W, rHead, dHead);
+        x = x1 + o;
+        dx = d;
+      } else x = x0 + u;
+      if (v < 0) {
+        const [o, d] = edge(-v, rBack, dBack);
+        z = -hw - o;
+        dz = d;
+      } else if (v > 2 * hw) {
+        const [o, d] = edge(v - 2 * hw, r, drop);
+        z = hw + o;
+        dz = d;
+      } else z = -hw + v;
+      const down = Math.max(dx, dz);
+      let y = top - down;
+      // arrugas suaves arriba (se apagan al llegar al canto)
+      const flat = 1 - Math.min(1, down / 0.03);
+      y += (Math.sin(x * 9 + z * 3) * 0.009 + Math.sin(x * 23 - z * 11) * 0.004) * flat;
+      // pliegues de lo que cuelga: más marcados cuanto más abajo
+      const hang = Math.min(1, down / full);
+      const amp = 0.003 + 0.015 * hang;
+      if (u < 0 && dx >= dz) {
+        x -= amp * (0.7 * Math.sin(z * 12 + 1.7) + 0.3 * Math.sin(z * 27 + 0.4));
+        y += 0.006 * hang * Math.sin(z * 12 + 1.7);
+      } else if (v > 2 * hw && dz > dx) {
+        z += amp * (0.7 * Math.sin(x * 12 + 0.6) + 0.3 * Math.sin(x * 29 + 2.3));
+        y += 0.006 * hang * Math.sin(x * 12 + 0.6);
+      }
+      pos.setXYZ(iy * (SU + 1) + ix, x, y, z);
+    }
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Almohada mullida: dos telas cosidas por el borde (ahí no tiene grosor), gorda en el centro, con las
+// esquinas en pico, los lados un pelín metidos hacia dentro y la panza de abajo aplastada por su peso.
+// Devuelve también el recorrido de la costura para ponerle el vivo.
+function pillowGeometry(w, h, d, seed = 1) {
+  const N = 40;
+  const a = w / 2;
+  const b = d / 2;
+  const PIN = 0.07;
+  const rnd = rng(seed);
+  const ph = [rnd() * 6.28, rnd() * 6.28];
+  const at = (u, v) => [u * a * (1 - PIN * (1 - v * v)), v * b * (1 - PIN * (1 - u * u))];
+  const pos = [];
+  const idx = [];
+  for (const side of [1, -1]) {
+    const base = pos.length / 3;
+    for (let j = 0; j <= N; j++) {
+      for (let i = 0; i <= N; i++) {
+        const u = (i / N) * 2 - 1;
+        const v = (j / N) * 2 - 1;
+        const t = Math.sqrt((1 - Math.abs(u) ** 2.2) * (1 - Math.abs(v) ** 2.2));
+        let y;
+        if (side > 0) {
+          // arruguitas en abanico que salen de las esquinas y algún bulto del relleno
+          let k = 0;
+          for (const cu of [-1, 1]) {
+            for (const cv of [-1, 1]) {
+              const dc = Math.hypot(u - cu, v - cv);
+              if (dc < 1) k += (1 - dc) ** 2 * Math.sin(Math.atan2(v - cv, u - cu) * 14 + cu * 2 + cv);
+            }
+          }
+          const lump = Math.sin(u * 2.6 + ph[0]) * Math.sin(v * 2.2 + ph[1]);
+          y = h * 0.64 * t + t * (0.004 * k + 0.005 * lump);
+        } else {
+          y = -h * 0.36 * (1 - (1 - t) ** 2.5);
+        }
+        const [x, z] = at(u, v);
+        pos.push(x, y, z);
+      }
+    }
+    for (let j = 0; j < N; j++) {
+      for (let i = 0; i < N; i++) {
+        const p0 = base + j * (N + 1) + i;
+        const p1 = p0 + 1;
+        const p2 = p0 + N + 1;
+        const p3 = p2 + 1;
+        if (side > 0) idx.push(p0, p2, p1, p1, p2, p3);
+        else idx.push(p0, p1, p2, p1, p3, p2);
+      }
+    }
+  }
+  let geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo = mergeVertices(geo);
+  geo.computeVertexNormals();
+  const seam = [];
+  const M = 20;
+  for (let e = 0; e < 4; e++) {
+    for (let k = 0; k < M; k++) {
+      const f = (k / M) * 2 - 1;
+      const [u, v] = [[f, -1], [1, f], [-f, 1], [-1, -f]][e];
+      const [x, z] = at(u, v);
+      seam.push([x, 0, z]);
+    }
+  }
+  return { geo, seam };
+}
+
 // ═════════════ DETRÁS: LA CAMA, LA PISTA Y LA GUIRNALDA ═════════════
 export function buildBedWall(scene, cv, items, ticks) {
   const wall = group(scene, [0, 0, ROOM.d / 2], [0, Math.PI, 0]);
   // cama: +X local = derecha en pantalla mirando hacia atrás
   const bed = group(wall, [0.05, 0, 0.48]);
-  const frame = mat('#6b4a33', { roughness: 0.5 });
-  add(bed, rbox(1.98, 0.22, 0.96, 0.02), frame, [0, 0.13, 0]);
+  // canapé de nogal: con su veta, un zócalo hundido (la cama no flota) y el cabecero enmarcado con su remate
+  const frame = mat('#ffffff', { map: woodTex('#6b4a33', 21, { w: 1024, h: 256, lines: 150, knots: 2 }), roughness: 0.48 });
+  add(bed, rbox(1.98, 0.2, 0.96, 0.02), frame, [0, 0.14, 0]);
+  add(bed, rbox(1.9, 0.04, 0.88, 0.006), mat('#141014', { roughness: 0.9 }), [0, 0.02, 0]);
   add(bed, rbox(0.06, 0.82, 0.96, 0.02), frame, [1.0, 0.41, 0]);
-  add(bed, rbox(1.92, 0.17, 0.92, 0.07), mat('#e8e6ee', { roughness: 0.9 }), [0, 0.31, 0]);
-  // edredón de punto, liso y sobrio, con sus arrugas
-  const dGeo = new THREE.BoxGeometry(1.5, 0.07, 1.0, 40, 1, 24);
-  const dp = dGeo.attributes.position;
-  for (let i = 0; i < dp.count; i++) {
-    if (dp.getY(i) > 0) {
-      const x = dp.getX(i);
-      const z = dp.getZ(i);
-      dp.setY(i, dp.getY(i) + Math.sin(x * 9 + z * 3) * 0.012 + Math.sin(x * 23 - z * 11) * 0.005);
-    }
-  }
-  dGeo.computeVertexNormals();
-  add(bed, dGeo, fur({ map: knitTex('#4b5770', 'rgba(255,255,255,0.05)', 5), roughness: 0.95, sheenColor: new THREE.Color(0.32, 0.36, 0.44) }), [-0.21, 0.43, 0]);
+  add(bed, rbox(0.085, 0.035, 0.99, 0.014), frame, [1.0, 0.835, 0]);
+  for (const z of [-0.43, 0.43]) add(bed, rbox(0.012, 0.37, 0.024, 0.004), frame, [0.966, 0.6, z]);
+  for (const y of [0.425, 0.775]) add(bed, rbox(0.012, 0.024, 0.884, 0.004), frame, [0.966, y, 0]);
+  // colchón con su sábana bajera
+  add(bed, rbox(1.92, 0.17, 0.92, 0.035), mat('#e8e6ee', { roughness: 0.9 }), [0, 0.31, 0]);
+  // edredón de punto: cae por delante y por los pies, con sus pliegues
+  const duvet = duvetGeometry({ x0: -0.96, x1: 0.56, hw: 0.46, top: 0.462, hem: 0.2, mattress: 0.395 });
+  add(bed, duvet, fur({ map: knitTex('#4b5770', 'rgba(255,255,255,0.05)', 5), roughness: 0.95, sheenColor: new THREE.Color(0.32, 0.36, 0.44), side: THREE.DoubleSide }));
+  // almohadas mullidas con su costura, una un poco torcida
   const pillow = fur({ color: '#d6d2da', sheenColor: new THREE.Color(0.4, 0.4, 0.44) });
-  for (const z of [-0.22, 0.22]) add(bed, rbox(0.34, 0.12, 0.42, 0.06), pillow, [0.76, 0.46, z], [0, 0, 0.18]);
+  const seam = fur({ color: '#c4bfca', sheenColor: new THREE.Color(0.35, 0.35, 0.4) });
+  for (const [z, yaw, seed] of [[-0.22, 0.05, 7], [0.22, -0.07, 8]]) {
+    const { geo, seam: path } = pillowGeometry(0.36, 0.15, 0.44, seed);
+    const pg = group(bed, [0.76, 0.462, z], [0, yaw, 0.18]);
+    add(pg, geo, pillow);
+    add(pg, tube(path, 0.0032, 160, 6, true), seam).castShadow = false;
+  }
 
   // ───────── en la cama: Kira, el portátil y Goku ─────────
   const kira = buildPoodle(bed, [-0.4, 0.468, 0.16], 0.28);
@@ -1401,7 +1562,7 @@ function buildDrawer(parent, rewards, who, DY, frontMat, pull) {
   const g = group(parent);
   // el frente y el tirador, como los de los otros dos cajones
   add(g, rbox(0.74, 0.16, 0.012, 0.01), frontMat, [0, DY + 0.005, 0.2]);
-  add(g, rbox(0.14, 0.014, 0.022, 0.006), pull, [0, DY + 0.03, 0.214]);
+  barPull(g, [0, DY + 0.03, 0.206], 0.14, pull);
   // la caja: fondo, laterales y trasera
   const TW = 0.68;
   const TD = 0.36;
@@ -2087,15 +2248,18 @@ export function buildStudyWall(scene, cv, items, ticks) {
   // (sale al abrir su ficha y vuelve a entrar al salir; lo de encima es decoración)
   const dresser = group(wall, [1.0, 0, 0.21]);
   const chest = group(dresser); // lo que se pincha: el mueble, no lo que hay encima
-  const wood = mat('#8a5d3b', { roughness: 0.55 });
-  const frontMat = mat('#946545', { roughness: 0.5 });
+  // madera de cerezo con su veta (cada pieza con la suya) y tiradores de barra negros
+  const wood = mat('#ffffff', { map: woodTex('#8a5d3b', 51), roughness: 0.5 });
+  const frontMat = mat('#ffffff', { map: woodTex('#946545', 52), roughness: 0.45 });
   const pull = mat('#1c1c22', { metalness: 0.7, roughness: 0.3 });
   add(chest, rbox(0.8, 0.6, 0.4, 0.012), wood, [0, 0.3, 0]);
-  add(chest, rbox(0.82, 0.025, 0.42, 0.008), mat('#9a6b45', { roughness: 0.45 }), [0, 0.6125, 0]);
+  add(chest, rbox(0.82, 0.025, 0.42, 0.008), mat('#ffffff', { map: woodTex('#9a6b45', 53, { knots: 2 }), roughness: 0.42 }), [0, 0.6125, 0]);
+  // zócalo hundido al pie del frente
+  add(chest, rbox(0.76, 0.022, 0.01, 0.003), mat('#2a1b12', { roughness: 0.8 }), [0, 0.011, 0.198]);
   for (let i = 0; i < 2; i++) {
     const y = 0.1 + i * 0.18;
     add(chest, rbox(0.74, 0.16, 0.012, 0.01), frontMat, [0, y + 0.005, 0.2]);
-    add(chest, rbox(0.14, 0.014, 0.022, 0.006), pull, [0, y + 0.03, 0.214]);
+    barPull(chest, [0, y + 0.03, 0.206], 0.14, pull);
   }
   for (const x of [-0.37, 0.37]) add(chest, rbox(0.03, 0.03, 0.03, 0.006), mat('#1c1c22'), [x, 0.0, 0.17]);
   // el hueco del cajón de arriba: oscuro, solo se ve con el cajón fuera

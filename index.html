@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Darío López · Ingeniería Informática</title>
-  <meta name="description" content="CV interactivo de Darío López, estudiante de Ingeniería Informática (UCLM): su cuarto de noche en 3D, con sus proyectos funcionando.">
+  <meta name="description" content="CV interactivo de Darío López, estudiante de Ingeniería Informática en la ESI (UCLM): su cuarto de noche en 3D, con sus proyectos funcionando.">
   <meta name="theme-color" content="#0b0c18">
   <!-- vista previa al compartir el enlace (LinkedIn, WhatsApp…): la imagen necesita la dirección completa -->
   <meta property="og:type" content="website">
@@ -17,7 +17,10 @@
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="El escritorio del cuarto 3D: el monitor con el perfil de Darío, el PC y las figuras de las IAs">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect y='1' width='16' height='11' fill='%235df2ff'/%3E%3Crect x='1' y='2' width='14' height='9' fill='%2312152c'/%3E%3Crect x='3' y='4' width='3' height='3' fill='%23ff5ec8'/%3E%3Crect x='7' y='4' width='6' height='1' fill='%23e9e6ff'/%3E%3Crect x='7' y='6' width='4' height='1' fill='%23ffd65e'/%3E%3Crect x='6' y='12' width='4' height='1' fill='%23e9e6ff'/%3E%3Crect x='4' y='13' width='8' height='2' fill='%23e9e6ff'/%3E%3C/svg%3E">
+  <!-- el icono de la pestaña: la placa de gato roja (el PNG, para los navegadores que no leen SVG) -->
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/pixelify-sans@5/400.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/pixelify-sans@5/600.css">
@@ -39,7 +42,7 @@
   <canvas id="scene" aria-label="El cuarto de Darío de noche, en 3D. Gira con las flechas y pincha en las cosas."></canvas>
 
   <!-- HUD -->
-  <header class="hud-id"><b>Darío López</b><span>Ingeniería Informática · UCLM</span></header>
+  <header class="hud-id"><b>Darío López</b><span>Ingeniería Informática · ESI · UCLM</span></header>
   <div class="hud-prog">
     <div id="found" class="hud-found" role="status" title="Cuánto del cuarto has abierto (lo que brilla ✦ aún no)"><i aria-hidden="true">✦</i><small>descubierto</small><b>0%</b><span class="bar" aria-hidden="true"><em></em></span></div>
     <button id="btn-logros" class="hud-logros" type="button" aria-expanded="false" aria-controls="logros" title="Tus logros"></button>
@@ -50,10 +53,21 @@
     <button id="btn-music" class="hud-btn hud-music" type="button" aria-pressed="false" aria-controls="music">♪ música</button>
     <button id="btn-text" class="hud-btn" type="button">▤ Ver CV en texto</button>
   </div>
-  <!-- La música de fondo: el reproductor de YouTube, pequeño y a la vista (no se carga hasta que suena) -->
+  <!-- La música de fondo: una ventanita de dario-os con su cinta de casete (no se descarga nada hasta que suena) -->
   <aside id="music" class="music" aria-label="Música de fondo" hidden>
-    <header class="mu-head"><span class="mu-t">Flowers · The Deli</span><button class="mu-x" type="button" aria-label="Quitar la música" title="Quitar la música">✕</button></header>
-    <div class="mu-yt"></div>
+    <header class="mu-head"><span class="mu-t">♪ flowers.mp3</span><button class="mu-pp" type="button" aria-label="Pausar" title="Pausar"></button><button class="mu-min" type="button" aria-label="Minimizar (sigue sonando)" title="Minimizar (sigue sonando)"></button><button class="mu-x" type="button" aria-label="Quitar la música" title="Quitar la música">✕</button></header>
+    <div class="mu-body">
+      <canvas class="mu-tape" aria-hidden="true"></canvas>
+      <div class="mu-info">
+        <div class="mu-name"><b>Flowers</b><span class="mu-eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></div>
+        <span class="mu-by">The Deli · Vibes 3</span>
+        <input class="mu-range mu-seek" type="range" min="0" max="1000" step="1" value="0" aria-label="Avanzar o retroceder la canción">
+        <div class="mu-foot">
+          <span class="mu-time">0:00 / 3:05</span>
+          <div class="mu-vol"><span class="mu-spk" aria-hidden="true"></span><input class="mu-range mu-volr" type="range" min="0" max="100" step="1" value="35" aria-label="Volumen"></div>
+        </div>
+      </div>
+    </div>
   </aside>
   <button id="turn-l" class="turn turn-l" type="button" aria-label="Girar a la izquierda">◀</button>
   <button id="turn-r" class="turn turn-r" type="button" aria-label="Girar a la derecha">▶</button>

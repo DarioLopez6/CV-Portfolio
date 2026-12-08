@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- La placa de gato para el collar, en aluminio anodizado rojo: lo grabado (la cara) deja ver el metal
+       plateado de debajo, como en las de verdad. Cada pocos segundos la web cambia el ojo derecho por un
+       guiño (favicon-guino.svg). -->
+  <defs>
+    <path id="tag" fill-rule="evenodd" clip-rule="evenodd" d="M7.5 27.5C6.3 20.5 8 11.5 10.8 5.8Q12.2 3.4 14.6 5L24.6 14.6C25.2 9 28.4 5.8 32 5.8S38.8 9 39.4 14.6L49.4 5Q51.8 3.4 53.2 5.8C56 11.5 57.7 20.5 56.5 27.5C59.9 35.5 59.4 46.5 53.4 52.8C47.6 58.6 40.2 60.2 32 60.2S16.4 58.6 10.6 52.8C4.6 46.5 4.1 35.5 7.5 27.5ZM35.1 12.2A3.1 3.1 0 1 0 28.9 12.2A3.1 3.1 0 1 0 35.1 12.2Z"/>
+    <linearGradient id="metal" x1="0.15" y1="0.05" x2="0.85" y2="0.95">
+      <stop offset="0" stop-color="#ff6b5e"/>
+      <stop offset="0.45" stop-color="#e2232c"/>
+      <stop offset="1" stop-color="#9a0c19"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0" stop-color="#ff9e92"/>
+      <stop offset="0.5" stop-color="#ff5a50" stop-opacity="0"/>
+      <stop offset="1" stop-color="#5c0610"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0.28" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="0.4" stop-color="#fff" stop-opacity="0.2"/>
+      <stop offset="0.5" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="inside"><use href="#tag"/></clipPath>
+  </defs>
+  <use href="#tag" fill="url(#metal)" stroke="#4a040c" stroke-width="2"/>
+  <g clip-path="url(#inside)">
+    <use href="#tag" fill="none" stroke="url(#rim)" stroke-width="5"/>
+    <rect width="64" height="64" fill="url(#sheen)"/>
+  </g>
+  <!-- el grabado: orejas, ojos de gato, nariz, boca y bigotes -->
+  <g fill="none" stroke="#ffe6de" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12.8 22L13.8 11.6L21.2 17.6M51.2 22L50.2 11.6L42.8 17.6"/>
+    <path d="M32 44.2Q30.2 49.2 26.8 47.6M32 44.2Q33.8 49.2 37.2 47.6"/>
+    <path stroke-width="2" d="M23 43.2L12.6 41.6M23 46.2L13.2 47.6M41 43.2L51.4 41.6M41 46.2L50.8 47.6"/>
+  </g>
+  <g fill="#ffe6de">
+    <path d="M15 33.6Q20.6 27 26.6 32.2Q21 38.6 15 33.6Z"/>
+    <path id="eye-r" d="M49 33.6Q43.4 27 37.4 32.2Q43 38.6 49 33.6Z"/>
+    <path d="M28.8 40.6H35.2L32 44.2Z"/>
+  </g>
+  <path id="pupils" stroke="#b3121b" stroke-width="1.9" stroke-linecap="round" d="M21 30.2V35.6M43 30.2V35.6"/>
+</svg>

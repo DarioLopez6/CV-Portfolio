@@ -39,7 +39,7 @@ body.hovering #scene { cursor: pointer; }
 .hud-btn { padding: 8px 12px; font: 600 15px var(--f-pixel); letter-spacing: .02em; transition: transform .06s, box-shadow .06s; }
 .hud-btn:hover, .turn:hover, .tabs button:hover { background: var(--win-2); }
 .hud-btn:active, .turn:active, .tabs button:active { transform: translate(3px, 3px); box-shadow: 1px 1px 0 #000; }
-.hud-id { position: fixed; top: 16px; left: 16px; z-index: 5; padding: 6px 12px 7px; }
+.hud-id { position: fixed; top: 16px; left: 16px; z-index: 5; padding: 6px 12px 7px; transition: opacity .3s; }
 .hud-id b { display: block; font: 600 20px/1.1 var(--f-pixel); }
 .hud-id span { font: 13px var(--f-mono); color: var(--soft); }
 .hud-top { position: fixed; top: 16px; right: 16px; z-index: 5; display: flex; gap: 10px; }
@@ -64,7 +64,9 @@ body.hovering #scene { cursor: pointer; }
 .hud-logros[aria-expanded="true"], .hud-logros.all { border-color: var(--yellow); }
 .hud-logros.bump svg { animation: bump .6s; }
 @keyframes bump { 35% { transform: scale(1.7) rotate(25deg); } }
-body[data-state="focus"] .hud-prog, body[data-state="zoom"] .hud-prog { opacity: .55; }
+body[data-state="focus"] .hud-prog { opacity: .55; }
+/* con el monitor ampliado, el nombre, lo de descubierto y los logros se quitan del todo (vuelven al salir) */
+body[data-state="zoom"] .hud-id, body[data-state="zoom"] .hud-prog { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .3s, visibility 0s .3s; }
 .logros { position: fixed; top: 132px; left: 16px; z-index: 8; width: min(340px, calc(100vw - 32px)); max-height: calc(100vh - 230px); overflow: auto; padding: 12px 14px 14px; background: var(--win); border: 2px solid var(--line); box-shadow: 4px 4px 0 #000; }
 .logros h2 { display: flex; justify-content: space-between; align-items: baseline; margin: 0 0 10px; font: 600 14px var(--f-pixel); letter-spacing: .06em; text-transform: uppercase; color: var(--yellow); }
 .logros h2 small { font: 12px var(--f-mono); letter-spacing: 0; text-transform: none; color: var(--dim); }
@@ -103,22 +105,57 @@ body[data-state="focus"] .tabs, body[data-state="zoom"] .tabs, body[data-state="
 .hint.off { opacity: 0; }
 .tip { position: fixed; left: 0; top: 0; z-index: 7; pointer-events: none; padding: 4px 9px; background: var(--win); border: 2px solid var(--cyan); box-shadow: 3px 3px 0 #000; font: 13px var(--f-mono); color: #fff; white-space: nowrap; opacity: 0; transition: opacity .12s; }
 .tip.on { opacity: 1; }
-/* la música de fondo: el reproductor de YouTube a la vista (200 × 200, lo mínimo que permite YouTube)
-   y por encima de todo, porque YouTube no deja tapar ni un trozo; lo demás se aparta un poco */
-.music { position: fixed; left: 16px; bottom: 16px; z-index: 31; width: 204px; background: var(--win); border: 2px solid var(--line); box-shadow: 4px 4px 0 #000; }
+/* la música de fondo: una ventanita más de dario-os, con su cinta de casete, abajo a la izquierda */
+.music { position: fixed; left: 16px; bottom: 16px; z-index: 31; width: 262px; background: var(--win); border: 2px solid var(--line); box-shadow: 4px 4px 0 #000; }
 .music[hidden] { display: none; }
-.mu-head { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 2px 0 8px; background: var(--line); color: var(--win); font: 600 13px var(--f-pixel); white-space: nowrap; }
+.mu-head { display: flex; align-items: center; gap: 4px; height: 24px; padding: 0 2px 0 8px; background: var(--line); color: var(--win); font: 600 13px var(--f-pixel); white-space: nowrap; }
 .mu-t { flex: 1; overflow: hidden; text-overflow: ellipsis; }
-.mu-x { flex: none; width: 20px; height: 20px; padding: 0; border: 2px solid var(--win); background: transparent; color: var(--win); font: 600 11px/1 var(--f-pixel); }
-.mu-x:hover { background: var(--win); color: var(--line); }
-.mu-yt, .mu-yt iframe { display: block; width: 200px; height: 200px; border: 0; }
-.mu-yt { background: #07080f; }
-.mu-err { display: grid; place-content: center; gap: 10px; height: 100%; margin: 0; padding: 16px; text-align: center; font: 14px/1.4 var(--f-sans); color: var(--soft); }
-.mu-err a { color: var(--cyan); }
-body.music-vis .back { left: 236px; }
-body.music-vis .logros { max-height: calc(100vh - 132px - 268px); }
-body.music-vis .pwin.wide { width: min(840px, calc(98vw - 250px)); }
-body.music-vis .os-full { padding-left: calc(3vw + 236px); }
+.mu-head button { flex: none; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 2px solid var(--win); background: transparent; color: var(--win); font: 600 11px/1 var(--f-pixel); }
+.mu-head button:hover { background: var(--win); color: var(--line); }
+.mu-pp svg, .mu-min svg { width: 8px; height: 8px; fill: currentColor; }
+.music.fresh { pointer-events: none; } /* recién aparecida: el toque que la ha puesto no cae en ella */
+.mu-body { display: grid; grid-template-columns: 72px 1fr; gap: 11px; align-items: center; padding: 8px 10px 9px 8px; }
+.mu-tape { display: block; width: 72px; height: 46px; }
+.mu-info { min-width: 0; }
+.mu-name { display: flex; align-items: flex-end; gap: 9px; }
+.mu-name b { font: 600 18px/1 var(--f-pixel); color: var(--cyan); }
+.mu-eq { display: flex; align-items: flex-end; gap: 2px; height: 13px; margin-bottom: 2px; }
+.mu-eq i { width: 3px; height: 100%; background: var(--cyan); transform: scaleY(.12); transform-origin: bottom; }
+.mu-eq i:nth-child(2n) { background: #a259ff; }
+.mu-by { display: block; margin-top: 4px; font: 11.5px var(--f-mono); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.music.err .mu-by { color: var(--pink); }
+/* las dos barras (la canción y el volumen): la raya de siempre, rellena de cian hasta un cabezal de píxel que se
+   arrastra; --f es lo relleno (0-1) y lo pone music.js, --tw es el ancho del cabezal */
+.mu-range { --f: 0; --tw: 6px; -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 14px; margin: 0; padding: 0; background: transparent; cursor: pointer; }
+.mu-range:focus-visible { outline: 2px solid var(--yellow); outline-offset: 1px; }
+.mu-range::-webkit-slider-runnable-track { height: 4px; background: linear-gradient(var(--cyan), var(--cyan)) 0 0 / calc(var(--tw) / 2 + (100% - var(--tw)) * var(--f)) 100% no-repeat, var(--deep); }
+.mu-range::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: var(--tw); height: 12px; margin-top: -4px; border: 0; border-radius: 0; background: var(--line); }
+.mu-range:is(:hover, :active, :focus-visible)::-webkit-slider-thumb { background: var(--yellow); }
+.mu-range::-moz-range-track { height: 4px; border: 0; border-radius: 0; background: var(--deep); }
+.mu-range::-moz-range-progress { height: 4px; background: var(--cyan); }
+.mu-range::-moz-range-thumb { width: var(--tw); height: 12px; border: 0; border-radius: 0; background: var(--line); }
+.mu-range:is(:hover, :active, :focus-visible)::-moz-range-thumb { background: var(--yellow); }
+.mu-seek { margin-top: 3px; }
+.mu-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mu-time { font: 11px var(--f-mono); color: var(--soft); white-space: nowrap; }
+.mu-vol { flex: 0 1 72px; min-width: 0; display: flex; align-items: center; gap: 5px; color: var(--soft); }
+.mu-spk { flex: none; display: block; width: 9px; height: 8px; }
+.mu-spk svg { display: block; width: 100%; height: 100%; fill: currentColor; }
+.mu-volr { flex: 1; min-width: 0; }
+/* con el dedo, más alto para poder cogerlas */
+@media (pointer: coarse) {
+  .mu-range { --tw: 8px; height: 22px; }
+  .mu-range::-webkit-slider-thumb { height: 16px; margin-top: -6px; }
+  .mu-range::-moz-range-thumb { height: 16px; }
+  .mu-seek { margin-top: 0; }
+}
+/* lo demás se aparta para no quedar debajo */
+body.music-vis .back { left: 294px; }
+body.music-vis .logros { max-height: calc(100vh - 132px - 140px); }
+body.music-vis .pwin.wide { width: min(840px, calc(98vw - 300px)); }
+body.music-vis .os-full { padding-bottom: calc(3vh + 112px); }
+/* con la ventana estrecha, las pestañas de abajo llegarían hasta él: se sube por encima */
+@media (min-width: 760px) and (max-width: 1020px) { .music { bottom: 84px; } }
 /* la flecha de los atajos de logros, encima de lo que hay que pinchar */
 .cue { position: fixed; left: 0; top: 0; z-index: 7; pointer-events: none; opacity: 0; transition: opacity .25s; }
 .cue.on { opacity: 1; }
@@ -131,6 +168,7 @@ body.music-vis .os-full { padding-left: calc(3vw + 236px); }
 .loader b { display: block; font: 600 34px var(--f-pixel); color: var(--cyan); }
 .loader p { font: 14px var(--f-mono); color: var(--soft); }
 .loader a { color: var(--cyan); }
+.loader .ld-photo { display: block; width: 96px; height: 96px; margin: 0 auto 14px; object-fit: cover; border: 2px solid var(--cyan); box-shadow: 4px 4px 0 #000; }
 .loader span { animation: dots 1.2s steps(4) infinite; display: inline-block; width: 2ch; overflow: hidden; vertical-align: bottom; }
 @keyframes dots { from { width: 0; } to { width: 3ch; } }
 .noscript { position: fixed; inset: 0; display: grid; place-items: center; margin: 0; }
@@ -174,6 +212,8 @@ body[data-state="zoom"] .os-zoom .z-out { display: inline; }
 .pf-top { display: flex; align-items: center; gap: 14px; }
 .pf-av { flex: none; width: 66px; height: 66px; padding: 6px; background: var(--win-2); border: 2px solid var(--cyan); }
 .pf-av svg { width: 100%; height: 100%; display: block; }
+.pf-av.photo { padding: 0; overflow: hidden; box-shadow: 3px 3px 0 #000; }
+.pf-av img { width: 100%; height: 100%; display: block; object-fit: cover; }
 .pf h1 { margin: 0; font: 600 36px/1 var(--f-pixel); letter-spacing: .01em; }
 .pf-role { margin: 5px 0 0; font: 600 18px/1.2 var(--f-sans); color: #fff; }
 .pf-meta { margin: 2px 0 0; font: 14px var(--f-mono); color: #9ea3d6; }
@@ -476,7 +516,7 @@ button.dex-card:hover::after { content: ""; position: absolute; inset: 0; backgr
   .hud-btn { padding: 6px 8px; font-size: 13px; }
   .hud-music span { display: none; }
   .hud-music svg { margin-right: 0; }
-  .music { left: auto; right: 12px; bottom: auto; top: 92px; }
+  .music { left: auto; right: 12px; bottom: auto; top: 92px; width: 246px; }
   .turn { top: auto; bottom: 80px; width: 40px; height: 40px; }
   .tabs { bottom: 12px; gap: 4px; max-width: calc(100vw - 16px); }
   .tabs button { padding: 5px 7px; font-size: 12px; }

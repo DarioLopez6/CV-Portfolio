@@ -53,7 +53,9 @@ export function buildRoom(scene) {
     ctx.fillRect(0, 0, W, H);
     noise(ctx, W, H, 14000, 3, 'rgba(60,60,90,', 'rgba(255,255,255,', 0.09, 2);
   }, { repeat: [3, 2] });
-  const wallMat = mat(LOOK.on ? '#3a4562' : '#4c5384', { map: wallTex, roughness: 0.92 });
+  // pintura añil oscura: de noche se lee como pared pintada (no como un fondo negro) sin apagar los neones
+  const WALL = LOOK.on ? '#5b5d92' : '#4c5384';
+  const wallMat = mat(WALL, { map: wallTex, roughness: 0.92 });
   // sombra de contacto pintada: las esquinas y los bordes con el suelo y el techo, más oscuros
   // (es lo que hace que el cuarto "pese" aunque no haya oclusión ambiental)
   if (LOOK.on) cornerShade(wallMat, w, d, h, 'wall');
@@ -123,7 +125,7 @@ export function buildRoom(scene) {
   const fw = walls.front;
   const frameMat = mat('#a4a8bd', { roughness: 0.5 });
   const T = 0.15; // grosor del muro
-  const reveal = mat('#4c5384', { map: wallTex, roughness: 0.92 });
+  const reveal = mat(WALL, { map: wallTex, roughness: 0.92 });
   add(fw, new THREE.PlaneGeometry(T, WIN.y1 - WIN.y0), reveal, [-WIN.x, (WIN.y0 + WIN.y1) / 2, -T / 2], [0, Math.PI / 2, 0]);
   add(fw, new THREE.PlaneGeometry(T, WIN.y1 - WIN.y0), reveal, [WIN.x, (WIN.y0 + WIN.y1) / 2, -T / 2], [0, -Math.PI / 2, 0]);
   add(fw, new THREE.PlaneGeometry(WIN.x * 2, T), reveal, [0, WIN.y1, -T / 2], [Math.PI / 2, 0, 0]);

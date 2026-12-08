@@ -11,11 +11,15 @@ export const CV = {
   role: 'Estudiante de Ingeniería Informática',
   focus: 'Ciberseguridad, IA y desarrollo',
   uni: 'UCLM',
+  center: 'ESI', // la escuela (Escuela Superior de Informática): sale junto a la UCLM en el monitor y arriba
   uniFull: 'Universidad de Castilla-La Mancha',
   school: 'Escuela Superior de Informática (ESI) de Ciudad Real',
   course: '4.º curso',
   mention: 'Tecnologías de la Información',
   city: 'Ciudad Real',
+  // la foto: de cara (cuadrada) para el perfil del monitor, y de medio cuerpo para el CV en PDF, la hoja
+  // impresa de la mesa y el CV en texto. Si se quita, vuelve el avatar de píxeles
+  photo: { face: 'assets/foto-cara.jpg', portrait: 'assets/foto.jpg' },
   available: {
     open: true,
     short: 'Prácticas FORTE + TFG',
@@ -28,17 +32,21 @@ export const CV = {
   email: 'dariolmar05@gmail.com',
   phone: '+34 693 86 17 36',
   github: 'https://github.com/DarioLopez6',
-  linkedin: '#', // (linkedin.com/in/dario-lopez-martinez: pon la URL cuando la tengas; con '#' no enlaza)
+  linkedin: 'https://www.linkedin.com/in/dario-lopez-martinez',
   social: [
     // (añade las tuyas; con '#' no salen)
     { name: 'Instagram', url: '#' },
     { name: 'X', url: '#' },
     { name: 'Discord', url: '#' },
   ],
-  // la música de fondo: suena con el reproductor de YouTube, en bucle (youtube: el id del vídeo)
-  song: { title: 'Flowers', artist: 'The Deli', album: 'Vibes 3', youtube: '8TzKhcyNUnM' },
-  // el CV clásico en PDF, hecho con estos mismos datos (si los cambias, hay que rehacerlo; si falta, el botón enseña la ficha del CV)
+  // la música de fondo, en bucle: el MP3 (src) y el segundo en el que vuelve a empezar (loopEnd), que es
+  // donde acaba de sonar; en Flowers, después de 3:05,5 solo quedan 2 s de silencio
+  song: { title: 'Flowers', artist: 'The Deli', album: 'Vibes 3', src: 'assets/flowers.mp3', loopEnd: 185.6 },
+  // el CV profesional en PDF (A4, una cara): va aparte de la web y no sale de estos datos, así que si algo
+  // cambia hay que rehacerlo (su versión editable está fuera del repo, en CV/cv-editable). Si falta, el botón
+  // enseña la ficha del CV. cvSheet es esa misma página en imagen: la hoja impresa que hay en la mesa
   cvPdf: 'assets/cv-dario-lopez.pdf',
+  cvSheet: 'assets/cv-hoja.jpg',
 
   // el perfil profesional del CV, tal cual
   about: [
