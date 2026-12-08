@@ -220,8 +220,8 @@ body[data-state="zoom"] .os-zoom .z-out { display: inline; }
 .pf-status { margin: 0; width: fit-content; display: inline-flex; align-items: center; gap: 8px; padding: 3px 11px; border: 2px solid var(--green); background: rgba(93, 242, 160, .12); color: #c8ffe2; font: 600 15px var(--f-sans); }
 .pf-status i { width: 10px; height: 10px; background: var(--green); animation: blink 1.6s steps(2) infinite; }
 @keyframes blink { 50% { opacity: .25; } }
-.pf-actions { display: flex; flex-wrap: wrap; gap: 9px; }
-.pf-actions a, .pf-actions button, .pf-actions .off { padding: 4px 12px; background: var(--line); color: #12152c; border: 2px solid #000; box-shadow: 3px 3px 0 #000; text-decoration: none; font: 600 15px var(--f-sans); }
+.pf-actions { display: flex; flex-wrap: wrap; gap: 7px; } /* los cinco (con LinkedIn) caben en una fila */
+.pf-actions a, .pf-actions button, .pf-actions .off { padding: 4px 9px; background: var(--line); color: #12152c; border: 2px solid #000; box-shadow: 3px 3px 0 #000; text-decoration: none; font: 600 15px var(--f-sans); }
 .pf-actions button { background: var(--yellow); }
 .pf-actions a:hover, .pf-actions button:hover { transform: translate(-1px, -1px); box-shadow: 4px 4px 0 #000; }
 .pf-actions .off { opacity: .4; }
