@@ -110,15 +110,16 @@ void main() {
 }
 `;
 
-export function createPipeline(renderer, scene, camera, { ao = true, depth = true, atmos = null, bloom, dof = null, output, aoParams, pdParams, aoIntensity = 1, aoScale: aoScale0 = 0.5 }) {
+export function createPipeline(renderer, scene, camera, { ao = true, depth = true, atmos = null, bloom, dof = null, output, aoParams, pdParams, aoIntensity = 1, aoScale: aoScale0 = 0.5, type = THREE.HalfFloatType }) {
   // la escena, con MSAA y su profundidad en una textura (la usan el AO, el haz y el desenfoque)
+  // (en coma flotante; si la gráfica no puede pintar así, en 8 bits y sin efectos)
   const sceneRT = new THREE.WebGLRenderTarget(1, 1, {
-    type: THREE.HalfFloatType,
+    type,
     samples: 4,
     depthTexture: depth ? new THREE.DepthTexture(1, 1) : null,
   });
   // la imagen ya resuelta (sin MSAA) sobre la que trabajan el brillo, el desenfoque y la salida
-  const postRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
+  const postRT = new THREE.WebGLRenderTarget(1, 1, { type, depthBuffer: false });
 
   // ── oclusión ambiental ──
   // el suavizado del AO se mide en sus píxeles: a media resolución cubre un poco menos (en pantalla, algo más)

@@ -23,4 +23,6 @@ export const ICONS = {
   // el robotito del interruptor de las IAs: despierto (ON) y dormido (OFF)
   aiOn: px(['...yy...', '.######.', '.#g##g#.', '.######.', '.#kkkk#.', '.######.', '..#..#..', '........'], { '#': '#c9c4ff', g: '#5df2a0', k: '#12152c', y: '#ffd65e' }),
   aiOff: px(['...ss...', '.######.', '.#k##k#.', '.######.', '.#kkkk#.', '.######.', '..#..#..', '........'], { '#': '#8f93b8', k: '#12152c', s: '#5b5f86' }),
+  // la rueda de los ajustes (toma el color del texto del botón, y se invierte al abrirlos)
+  gear: px(['....##....', '.##.##.##.', '.########.', '..######..', '####..####', '####..####', '..######..', '.########.', '.##.##.##.', '....##....'], { '#': 'currentColor' }),
 };

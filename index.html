@@ -51,8 +51,11 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <div class="hud-top">
     <button id="btn-music" class="hud-btn hud-music" type="button" aria-pressed="false" aria-controls="music">♪ música</button>
-    <button id="btn-text" class="hud-btn" type="button">▤ Ver CV en texto</button>
+    <button id="btn-text" class="hud-btn" type="button" aria-label="Ver CV en texto">▤ <span class="t-ver">Ver </span>CV<span class="t-txt"> en texto</span></button>
+    <button id="btn-ajustes" class="hud-btn hud-gear" type="button" aria-expanded="false" aria-controls="ajustes" aria-label="Ajustes" title="Ajustes"></button>
   </div>
+  <!-- Ajustes (la rueda): sonido, calidad de los gráficos y pantalla completa (lo monta ajustes.js) -->
+  <section id="ajustes" class="ajustes" aria-label="Ajustes" hidden></section>
   <!-- La música de fondo: una ventanita de dario-os con su cinta de casete (no se descarga nada hasta que suena) -->
   <aside id="music" class="music" aria-label="Música de fondo" hidden>
     <header class="mu-head"><span class="mu-t">♪ flowers.mp3</span><button class="mu-pp" type="button" aria-label="Pausar" title="Pausar"></button><button class="mu-min" type="button" aria-label="Minimizar (sigue sonando)" title="Minimizar (sigue sonando)"></button><button class="mu-x" type="button" aria-label="Quitar la música" title="Quitar la música">✕</button></header>

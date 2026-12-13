@@ -25,6 +25,7 @@ En lugar de una página con secciones, mi portfolio es mi cuarto de noche en 3D.
 - **Jugar.** En la pista de vóley se dan toques para que el balón no caiga, y en la tele se juega al osu!mania con las teclas D, F, J y K (o tocando la pantalla en el móvil). Los dos guardan tu mejor marca.
 - **Descubrir.** Una barra indica cuánto del cuarto has visto, y el trofeo de al lado guarda nueve logros. Desde la lista de logros, cada uno te lleva a donde se consigue.
 - **Escuchar música.** *Flowers*, de The Deli, suena de fondo muy bajita en un reproductor con una cinta de casete que gira de verdad. Empieza al entrar o, si el navegador no lo permite, con el primer clic. Tiene una barra para moverte por la canción y otra para el volumen, se puede minimizar sin que deje de sonar y se pausa al cambiar de pestaña.
+- **Ajustarlo a tu gusto.** La rueda de arriba a la derecha abre los ajustes: la música y su volumen (los mismos que los del reproductor), la calidad de los gráficos y la pantalla completa. La calidad puede ser automática, que se adapta sola a cada equipo, o fija: alta, media, baja o mínima. Debajo se ve a cuántos fps va el cuarto y con qué gráfica.
 - **Fijarse en los detalles.** Los relojes marcan la hora real, en la ciudad se encienden y apagan ventanas, las nubes pasan por delante de la luna y, de vez en cuando, el icono de la pestaña (una placa de gato roja) guiña un ojo.
 
 ## Controles
@@ -36,13 +37,14 @@ En lugar de una página con secciones, mi portfolio es mi cuarto de noche en 3D.
 | Esc o «volver» | Volver a la vista anterior |
 | D, F, J y K | Jugar al osu!mania con la tele abierta |
 | M | Poner o quitar la música |
+| Rueda de arriba a la derecha | Ajustes: música, volumen, calidad y pantalla completa |
 
 ## Cómo está hecho
 
 - **HTML, CSS y JavaScript, sin compilación.** La escena usa [Three.js](https://threejs.org/) (versión r170), cargado desde jsDelivr, y la web se publica tal cual en GitHub Pages.
 - **Modelado con código.** Los muebles, las figuras, las mascotas y los objetos se generan en JavaScript, y las pantallas y texturas (el monitor, la pizarra, la hoja de personaje…) se dibujan en canvas con los datos del CV. Las únicas imágenes son mi foto, la ilustración de Computerror, la hoja del CV de la mesa, la vista previa para redes y el icono de la pestaña.
 - **Acabado cuidado.** Sombreado ambiental, haces de luz de la luna y del flexo, brillo en las luces y un desenfoque que enfoca lo que miras.
-- **Rendimiento.** Si el equipo va justo, la calidad baja sola para que el cuarto siga fluido.
+- **Rendimiento.** Al entrar se mide cómo va cada equipo, sea un ordenador o un móvil, y la calidad se ajusta sola para que el cuarto vaya fluido (y se recuerda para la próxima visita). También se puede fijar a mano en los ajustes, o con `?calidad=alta`, `media`, `baja` o `minima` en la dirección.
 - **Los datos en un solo sitio.** Todo el texto de la web sale de [`js/data.js`](js/data.js).
 - **Para todo el mundo.** En el móvil la cámara se adapta y las fichas salen desde abajo. Con el movimiento reducido activado se quitan las animaciones, y sin WebGL la página muestra mis datos de contacto.
 
@@ -63,6 +65,10 @@ js/monitor.js          el monitor (perfil y chat) y las preguntas
 js/panels.js           las fichas de cada cosa
 js/demos.js            las demos de los proyectos
 js/music.js            la música y su reproductor
+js/ajustes.js          la rueda de ajustes: sonido, calidad y pantalla completa
+js/device.js           cómo es cada equipo (gráfica, pantalla, hercios) y el ritmo de los fotogramas
+js/pipeline.js         la cadena de imagen: suavizado, sombreado ambiental, brillo y desenfoque
+js/merge.js            junta las piezas que no se mueven para dibujarlas de una vez
 js/look.js             sombreado, color final y desenfoque
 js/atmos.js            los haces de luz y el polvo
 js/sparkles.js         los destellos de lo que aún no has visto

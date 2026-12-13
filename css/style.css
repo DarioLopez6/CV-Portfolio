@@ -156,6 +156,54 @@ body.music-vis .pwin.wide { width: min(840px, calc(98vw - 300px)); }
 body.music-vis .os-full { padding-bottom: calc(3vh + 112px); }
 /* con la ventana estrecha, las pestañas de abajo llegarían hasta él: se sube por encima */
 @media (min-width: 760px) and (max-width: 1020px) { .music { bottom: 84px; } }
+/* ajustes: la rueda de arriba a la derecha (gira un cuarto de vuelta al abrirlos) y su ventanita, del mismo
+   sistema que el reproductor; por encima de las fichas, por debajo del CV a pantalla completa */
+.hud-gear { display: grid; place-items: center; width: 42px; padding: 0; }
+.hud-gear svg { width: 20px; height: 20px; transition: transform .5s cubic-bezier(.3, 1.5, .5, 1); }
+.hud-gear[aria-expanded="true"] { background: var(--cyan); color: #0b0c18; }
+.hud-gear[aria-expanded="true"] svg { transform: rotate(90deg); }
+.ajustes { position: fixed; top: 70px; right: 16px; z-index: 25; width: 318px; max-height: calc(100vh - 86px); max-height: calc(100dvh - 86px); overflow: auto; overscroll-behavior: contain; background: var(--win); border: 2px solid var(--line); box-shadow: 4px 4px 0 #000; }
+.ajustes[hidden] { display: none; }
+.aj-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; height: 24px; padding: 0 2px 0 8px; background: var(--line); color: var(--win); font: 600 13px var(--f-pixel); white-space: nowrap; }
+.aj-t { flex: 1; display: flex; align-items: center; gap: 6px; }
+.aj-t svg { width: 10px; height: 10px; }
+.aj-x { flex: none; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 2px solid var(--win); background: transparent; color: var(--win); font: 600 11px/1 var(--f-pixel); }
+.aj-x:hover { background: var(--win); color: var(--line); }
+.aj-body { padding: 2px 12px 10px; }
+.aj-sec { padding: 9px 0 4px; }
+.aj-sec + .aj-sec { border-top: 2px solid var(--deep); }
+.aj-sec h3 { margin: 0 0 5px; font: 600 12px var(--f-pixel); letter-spacing: .08em; text-transform: uppercase; color: var(--cyan); }
+.aj-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 31px; }
+.aj-row > span:first-child { font: 13px var(--f-mono); color: var(--soft); }
+.aj-vol { flex: 0 1 172px; min-width: 0; display: flex; align-items: center; gap: 7px; color: var(--soft); }
+.aj-vol .mu-range { flex: 1; min-width: 0; }
+.aj-spk { width: 11px; height: 10px; }
+.aj-num { flex: none; min-width: 38px; text-align: right; font: 600 12px var(--f-mono); color: var(--line); font-variant-numeric: tabular-nums; }
+/* los interruptores: de píxel, como el resto (el botón salta a la otra punta en tres pasos) */
+.aj-sw { position: relative; flex: none; width: 42px; height: 22px; padding: 0; background: var(--deep); border: 2px solid var(--line); box-shadow: 2px 2px 0 #000; }
+.aj-sw i { position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; background: var(--dim); transition: transform .12s steps(3); }
+.aj-sw[aria-checked="true"] { background: var(--cyan); }
+.aj-sw[aria-checked="true"] i { transform: translateX(20px); background: var(--win); }
+.aj-sw:active { transform: translate(2px, 2px); box-shadow: none; }
+/* la calidad: cinco botones pegados; la elegida, en cian como la pestaña de la vista */
+.aj-seg { display: flex; margin: 3px 0 7px; }
+.aj-seg button { flex: 1 1 0; min-width: 0; margin-left: -2px; padding: 6px 0 5px; background: var(--win-2); border: 2px solid var(--line); font: 600 12.5px var(--f-pixel); color: var(--soft); }
+.aj-seg button:first-child { margin-left: 0; }
+.aj-seg button:hover { background: var(--deep); color: var(--line); }
+.aj-seg button[aria-checked="true"] { background: var(--cyan); color: #0b0c18; }
+.aj-seg button:focus-visible { position: relative; z-index: 1; outline-offset: -1px; }
+.aj-hint { margin: 0 0 2px; font: 12px/1.35 var(--f-mono); color: var(--dim); }
+/* cómo va ahora mismo: un recuadro hundido, como el contador de rendimiento de un juego */
+.aj-now { margin: 8px 0 4px; padding: 7px 9px 6px; background: var(--bg); border: 2px solid var(--deep); }
+.aj-meter { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.aj-bars { display: flex; gap: 2px; }
+.aj-bars i { width: 6px; height: 11px; background: var(--deep); }
+.aj-bars i.on { background: var(--cyan); }
+.aj-fps { font: 600 12px var(--f-mono); color: var(--line); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.aj-gpu { margin: 5px 0 0; font: 11.5px var(--f-mono); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aj-gpu[hidden] { display: none; }
+.aj-keys { margin: 8px 0 0; padding-top: 9px; border-top: 2px solid var(--deep); font: 11.5px var(--f-mono); color: var(--dim); }
+.aj-keys kbd { display: inline-block; min-width: 17px; padding: 0 3px; border: 1px solid var(--dim); border-bottom-width: 2px; font: 600 11px/15px var(--f-mono); color: var(--soft); text-align: center; }
 /* la flecha de los atajos de logros, encima de lo que hay que pinchar */
 .cue { position: fixed; left: 0; top: 0; z-index: 7; pointer-events: none; opacity: 0; transition: opacity .25s; }
 .cue.on { opacity: 1; }
@@ -521,6 +569,8 @@ button.dex-card:hover::after { content: ""; position: absolute; inset: 0; backgr
   .hud-music span { display: none; }
   .hud-music svg { margin-right: 0; }
   .music { left: auto; right: 12px; bottom: auto; top: 92px; width: 246px; }
+  .hud-gear { width: 34px; }
+  .ajustes { top: 54px; right: 12px; width: min(420px, calc(100vw - 24px)); max-height: calc(100vh - 66px); max-height: calc(100dvh - 66px); }
   .turn { top: auto; bottom: 80px; width: 40px; height: 40px; }
   .tabs { bottom: 12px; gap: 4px; max-width: calc(100vw - 16px); }
   .tabs button { padding: 5px 7px; font-size: 12px; }
@@ -544,8 +594,12 @@ button.dex-card:hover::after { content: ""; position: absolute; inset: 0; backgr
   .tvp-order { display: none; }
   .tvp-dishes { grid-template-columns: 1fr; }
 }
+/* en los móviles más estrechos, el botón del CV se acorta para que la fila de arriba no pise el nombre */
+@media (max-width: 400px) { #btn-text .t-ver { display: none; } }
+@media (max-width: 340px) { #btn-text .t-txt { display: none; } }
 @media (prefers-reduced-motion: reduce) {
   .hud-found.bump i, .hud-logros.bump svg, .cue span { animation: none; }
+  .hud-gear svg, .aj-sw i { transition: none; }
   .toast { transition: none; }
   .eq i { animation: none; height: 60%; }
   .cp-art.idle, .pf-status i, .loader span { animation: none; }

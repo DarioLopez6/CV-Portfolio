@@ -108,7 +108,10 @@ function makeTail(parent, ctrl, r0, colorAt, material) {
     for (let j = 0; j <= R; j++) cc.toArray(col, (i * (R + 1) + j) * 3);
   }
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  add(parent, geo, material);
+  const mesh = add(parent, geo, material);
+  // la cola solo se recalcula si se ha pintado hace nada (si no se ve, es trabajo tirado)
+  let seen = 0;
+  mesh.onBeforeRender = () => (seen = performance.now());
   const c = V();
   const nrm = V();
   // (las mismas cuentas que TubeGeometry, pero escritas sobre la geometría que ya hay: antes se creaba
@@ -143,7 +146,7 @@ function makeTail(parent, ctrl, r0, colorAt, material) {
   rebuild();
   geo.computeBoundingSphere();
   geo.boundingSphere.radius *= 1.5;
-  return { pts, rest, rebuild };
+  return { pts, rest, rebuild, get visible() { return performance.now() - seen < 400; } };
 }
 
 // ───────── pelajes ─────────
@@ -326,15 +329,15 @@ export function buildCat(parent, pos, rotY, coatName, pose = 'sit') {
       // respira
       const br = Math.sin(t * (sleepy ? 1.6 : 2.2) + phase);
       body.scale.set(1 + br * 0.01, 1 + br * 0.007, 1);
-      // la punta de la cola va a su aire
-      const n = tail.pts.length;
+      // la punta de la cola va a su aire (si se ve)
+      const n = tail.visible ? tail.pts.length : 0;
       for (let i = 2; i < n; i++) {
         const w = ((i - 1) / (n - 1)) ** 2;
         const r = tail.rest[i];
         if (sit) tail.pts[i].set(r.x + Math.sin(t * 1.4 + phase - i * 0.35) * 0.012 * w, r.y + (0.5 + 0.5 * Math.sin(t * 0.9 + phase)) * 0.022 * w * w, r.z);
         else tail.pts[i].set(r.x + Math.sin(t * 0.8 + phase - i * 0.3) * 0.012 * w, r.y + (0.5 + 0.5 * Math.sin(t * 0.5 + phase)) * 0.014 * w, r.z);
       }
-      tail.rebuild();
+      if (n) tail.rebuild();
       // orejas: un respingo de vez en cuando
       const tw = Math.max(0, Math.sin(t * 0.7 + phase * 3) - 0.97) * 12;
       ears[0].rotation.x = -0.12 - tw * 0.4;

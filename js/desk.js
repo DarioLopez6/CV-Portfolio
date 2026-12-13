@@ -550,13 +550,68 @@ export function buildDesk(scene, cv, items) {
   add(cvG, tube([[-0.05, 0.006, -0.14], [-0.05, 0.007, -0.16], [-0.035, 0.007, -0.16], [-0.035, 0.006, -0.12]], 0.0016, 24, 6), mat('#c9ccd6', { metalness: 0.9, roughness: 0.25 }));
   items.push({ key: 'cv', root: cvG, label: 'CV impreso · descargar en PDF' });
 
-  // ───────── taza ─────────
+  // ───────── taza: chocolate caliente con nubes ─────────
   const mug = group(g, [0.47, T, -1.34]);
   const mugMat = mat('#2b2440', { roughness: 0.3 });
   add(mug, lathe([[0, 0], [0.036, 0], [0.04, 0.004], [0.04, 0.09], [0.036, 0.09], [0.036, 0.012], [0, 0.012]], 40), mugMat);
   add(mug, new THREE.TorusGeometry(0.022, 0.006, 10, 24, Math.PI * 1.2), mugMat, [0.04, 0.048, 0], [0, 0, -Math.PI * 0.6]);
-  add(mug, cyl(0.035, 0.035, 0.002, 32), mat('#3a2518', { roughness: 0.15 }), [0, 0.08, 0]);
-  // vapor del café: unas volutas que suben, se ensanchan y se deshacen
+  // el chocolate: espeso, con su brillo, y más claro en el borde, donde sube un poco por la taza y
+  // quedan cuatro burbujitas de espuma
+  const chocoTex = canvasTex(128, 128, (ctx, W, H) => {
+    const gr = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, W / 2);
+    gr.addColorStop(0, '#552b17');
+    gr.addColorStop(0.8, '#5f331d');
+    gr.addColorStop(0.93, '#86512f');
+    gr.addColorStop(1, '#9a6440');
+    ctx.fillStyle = gr;
+    ctx.fillRect(0, 0, W, H);
+    const r = rng(11);
+    for (let i = 0; i < 46; i++) {
+      const a = r() * Math.PI * 2;
+      const d = W / 2 - 1.5 - r() * r() * 7;
+      ctx.fillStyle = `rgba(196,150,112,${(0.25 + r() * 0.35).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(W / 2 + Math.cos(a) * d, H / 2 + Math.sin(a) * d, 0.7 + r() * 1.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+  const SURF = 0.081; // la superficie del chocolate (el disco va de 0.079 a 0.081)
+  add(mug, cyl(0.035, 0.035, 0.002, 32), mat('#ffffff', { map: chocoTex, roughness: 0.36 }), [0, SURF - 0.001, 0]);
+  // tres nubes de las pequeñas: cilindros blanditos con los cantos redondeados, medio hundidos. Se mecen
+  // un poco y van dando la vuelta a la taza muy despacio, como cuando aún está recién removido
+  const nubeGeo = (() => {
+    const rr = 0.0062;
+    const h = 0.0104;
+    const c = 0.0034; // lo redondeado del canto
+    const pts = [[0, 0]];
+    for (let i = 0; i <= 6; i++) {
+      const a = -Math.PI / 2 + (i / 6) * (Math.PI / 2);
+      pts.push([rr - c + Math.cos(a) * c, c + Math.sin(a) * c]);
+    }
+    for (let i = 0; i <= 6; i++) {
+      const a = (i / 6) * (Math.PI / 2);
+      pts.push([rr - c + Math.cos(a) * c, h - c + Math.sin(a) * c]);
+    }
+    pts.push([0, h]);
+    const geo = lathe(pts, 22);
+    geo.translate(0, -h / 2, 0); // que gire sobre su centro
+    return geo;
+  })();
+  const nubes = [
+    // color, distancia al centro, ángulo, inclinación (tumbada o de pie), cuánto asoma, sentido de giro
+    { color: '#f6f0e8', d: 0.018, a: 0.35, tilt: 1.5, roll: 0.2, up: 0.0026, spin: 1 },
+    { color: '#f3bccb', d: 0.0155, a: 2.45, tilt: 0.16, roll: -0.1, up: 0.0021, spin: -1 },
+    { color: '#f6f0e8', d: 0.0195, a: 4.25, tilt: 1.15, roll: 0.5, up: 0.0024, spin: 1 },
+  ].map((n, i) => {
+    const m = add(mug, nubeGeo, mat(n.color, { roughness: 0.9 }), [0, SURF, 0], [n.tilt, n.a, n.roll], [1 + i * 0.04, 1 - i * 0.03, 1]);
+    m.rotation.order = 'YXZ'; // primero se tumba y luego gira alrededor de la vertical
+    m.castShadow = false;
+    m.userData.noMerge = true;
+    m.userData.nube = { ...n, ph: i * 2.3 };
+    return m;
+  });
+  items.push({ key: 'taza', root: mug, label: 'Chocolate con nubes', hoverOnly: true, spark: false });
+  // vapor del chocolate: unas volutas que suben, se ensanchan y se deshacen
   const steamTex = canvasTex(64, 128, (ctx, W, H) => {
     for (let i = 0; i < 7; i++) {
       const y = H * (0.15 + i * 0.12);
@@ -819,6 +874,14 @@ export function buildDesk(scene, cv, items) {
         sp.material.rotation = Math.sin(t * 0.7 + i * 1.9) * 0.5;
         sp.material.opacity = Math.sin(Math.PI * k) * 0.2;
       });
+      // las nubes: una vuelta a la taza cada tres minutos, con su vaivén, y cada una flotando a su ritmo
+      for (const m of nubes) {
+        const n = m.userData.nube;
+        const a = n.a + t * 0.035 + Math.sin(t * 0.21 + n.ph) * 0.1;
+        const d = n.d + Math.sin(t * 0.17 + n.ph * 1.7) * 0.0012;
+        m.position.set(Math.cos(a) * d, SURF + n.up + Math.sin(t * 1.3 + n.ph) * 0.0005, Math.sin(a) * d);
+        m.rotation.set(n.tilt + Math.sin(t * 0.9 + n.ph) * 0.06, -a + n.spin * t * 0.05, n.roll + Math.sin(t * 0.7 + n.ph * 1.3) * 0.05);
+      }
       fans.forEach((f) => {
         if (f.blades) f.blades.rotation.z -= dt * 9;
       });

@@ -9,7 +9,7 @@ import { createMerger, HIDDEN_LAYER } from './merge.js';
 
 import { CV } from './data.js';
 import { tween, updateTweens, tweensActive, wait, Ease, setAniso, motion, gaze } from './lib.js';
-import { buildRoom } from './room.js';
+import { buildRoom, ROOM } from './room.js';
 import { buildDesk, SCREEN } from './desk.js';
 import { buildFigures, idleFigures, hop, fetchAnswer, FIGURES, FIG_ORDER, hooks as figHooks, pixelsState } from './figures.js';
 import { buildShowcase, buildBedWall, buildStudyWall } from './walls.js';
@@ -21,6 +21,8 @@ import { ICONS } from './icons.js';
 import { createAtmos } from './atmos.js';
 import { LOOK, applyLights, neutralEnvironment, roomEnvironment, createDof, patchOutput, primeOutput } from './look.js';
 import { createMusic } from './music.js';
+import { createAjustes } from './ajustes.js';
+import { profileDevice, createPacer, recall, remember, gpuTier } from './device.js';
 
 const $ = (s) => document.querySelector(s);
 const loader = $('#loader');
@@ -93,10 +95,94 @@ try {
   loader.firstElementChild.innerHTML = `${CV.photo ? `<img class="ld-photo" src="${CV.photo.face}" alt="">` : ''}<b>${CV.name}</b><p>${CV.role} · ${CV.center ? `${CV.center} · ` : ''}${CV.uni}</p><p>Tu navegador no puede mostrar el cuarto en 3D (WebGL).<br>Escríbeme a <a href="mailto:${CV.email}">${CV.email}</a>${CV.phone ? ` o llámame al ${CV.phone}` : ''}.<br>Mi código está en <a href="${CV.github}">${CV.github.replace('https://', '')}</a>.</p>`;
   throw e;
 }
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+// ───────── el equipo (device.js) y la escalera de calidad ─────────
+// Del mejor al más ligero. La resolución de cada escalón tiene dos topes: el del escalón y un máximo de
+// píxeles (en un monitor 4K o una tableta no se puede pintar a 1,75 por píxel). Los efectos se quitan
+// al final, primero el haz de luz y el desenfoque y luego el brillo y las motas de polvo.
+const DEV = profileDevice(renderer);
+const pacer = createPacer();
+// sin pintar en coma flotante no hay oclusión, haz, desenfoque ni brillo (sus búferes lo necesitan)
+const FX_OK = DEV.floatRT;
+const AO_OK = FX_OK && !isPhone() && DEV.tier > 0;
+const LEVELS = [
+  // resolución, megapíxeles como mucho (ordenador / móvil), MSAA, oclusión, efectos (2 todos, 1 sin haz ni desenfoque, 0 ninguno)
+  [1.75, 8.3, 1.6, 4, 1, 2],
+  [1.5, 6, 1.3, 4, 1, 2],
+  [1.25, 4.2, 1.05, 4, 1, 2],
+  [1, 3, 0.85, 4, 1, 2],
+  [1, 2.2, 0.7, 2, 1, 2],
+  [0.85, 1.6, 0.58, 2, 1, 2],
+  [0.75, 1.25, 0.48, 2, 1, 2],
+  [0.75, 1.25, 0.48, 2, 0, 2],
+  [0.65, 0.95, 0.38, 0, 0, 2],
+  [0.65, 0.95, 0.38, 0, 0, 1],
+  [0.5, 0.6, 0.28, 0, 0, 0],
+];
+// por dónde se empieza según la gráfica (0 sin gráfica... 3 potente), en ordenador y en móvil
+const START = { d: [10, 7, 3, 0], m: [10, 5, 2, 0] };
+function levelCfg(i, w = window.innerWidth, h = window.innerHeight) {
+  const [pr, mpD, mpM, msaa, ao, fx] = LEVELS[i];
+  const mp = (DEV.mobile ? mpM : mpD) * 1e6;
+  const p = Math.max(0.35, Math.min(DEV.dpr, 1.75, pr, Math.sqrt(mp / Math.max(1, w * h))));
+  return {
+    pr: Math.round(p * 1000) / 1000,
+    msaa: Math.min(msaa, DEV.maxSamples || 4),
+    ao: AO_OK ? ao : 0,
+    haze: FX_OK && fx >= 2,
+    dof: FX_OK && fx >= 2,
+    bloom: FX_OK && fx >= 1,
+    motes: fx >= 1,
+  };
+}
+const sameCfg = (a, b) => a.pr === b.pr && a.msaa === b.msaa && a.ao === b.ao && a.haze === b.haze && a.bloom === b.bloom && a.motes === b.motes;
+// el siguiente escalón que de verdad cambia algo (en una pantalla normal varios son iguales)
+function lowerLevel(i) {
+  const q = levelCfg(i);
+  for (let j = i + 1; j < LEVELS.length; j++) if (!sameCfg(levelCfg(j), q)) return j;
+  return i;
+}
+function higherLevel(i) {
+  const q = levelCfg(i);
+  for (let j = i - 1; j >= 0; j--) if (!sameCfg(levelCfg(j), q)) return j;
+  return i;
+}
+// La calidad, automática (se mide y se ajusta: ver más abajo) o fija, elegida en los ajustes: alta, media,
+// baja o mínima. Las fijas salen de los escalones que de verdad son distintos en esta pantalla (en una de
+// 1080p los cuatro primeros son iguales): el primero, el último y dos repartidos entre medias.
+// ?calidad= en la dirección manda sobre lo elegido.
+const MODE_KEY = 'restory-calidad';
+const MODES = ['auto', 'alta', 'media', 'baja', 'minima'];
+function distinctLevels() {
+  const out = [0];
+  for (let i = 1; i < LEVELS.length; i++) if (!sameCfg(levelCfg(i), levelCfg(out[out.length - 1]))) out.push(i);
+  return out;
+}
+function presetLevel(mode) {
+  const d = distinctLevels();
+  return d[Math.round(({ alta: 0, media: 1 / 3, baja: 2 / 3, minima: 1 }[mode] ?? 0) * (d.length - 1))];
+}
+const startMode = DEV.forced !== null ? ['minima', 'baja', 'media', 'alta'][DEV.forced] : (() => {
+  try {
+    const m = localStorage.getItem(MODE_KEY);
+    return MODES.includes(m) ? m : 'auto';
+  } catch {
+    return 'auto';
+  }
+})();
+const fixedQ = startMode !== 'auto';
+// en automática: lo que salió la última vez en este equipo; si no, lo que se espera de su gráfica
+const savedQ = fixedQ ? null : recall(DEV);
+const autoStart = (r) => Math.max(0, Math.min(LEVELS.length - 1, r?.level ?? START[DEV.mobile ? 'm' : 'd'][DEV.tier]));
+const startLevel = fixedQ ? presetLevel(startMode) : autoStart(savedQ);
+if (savedQ?.slow === 2) pacer.slow = 2;
+// ups: cuántas veces puede probar un escalón mejor si va sobrado (sin recuerdo, hasta tres; con él, uno).
+// full*: yendo a la mitad de fotogramas, cuándo se vuelve a probar el ritmo entero (y cuántas veces más)
+const quality = { mode: startMode, level: startLevel, start: startLevel, calibrated: fixedQ, locked: fixedQ, drop: null, since: Infinity, t0: 0, prev: 0, dts: [], low: 0, fps: 0, ups: savedQ ? 1 : 3, probe: null, warned: false, fullTry: false, fullAt: 0, fullWait: 30000, fullLeft: 3 };
+renderer.setPixelRatio(levelCfg(startLevel).pr);
 renderer.toneMapping = LOOK.agx ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
-renderer.shadowMap.enabled = true;
+// sin gráfica (lo pinta el procesador) no hay sombras: es lo que más cuesta por píxel
+renderer.shadowMap.enabled = DEV.tier > 0;
 renderer.localClippingEnabled = true; // la ballena se mete en la mesa como si fuera agua
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 // Lo opaco se pinta de delante hacia atrás. three lo agrupa por material, y así las paredes y el suelo
@@ -415,14 +501,15 @@ function placeScreen(visible) {
 // y la oclusión, el haz de luz, el brillo y el desenfoque salen de esa imagen)
 const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), LOOK.on ? 0.5 : 0.48, LOOK.on ? 0.6 : 0.42, LOOK.on ? 0.84 : 0.9);
 // profundidad de campo (con el look; en el móvil no, que no tiene la profundidad en una textura)
-const dof = isPhone() ? null : createDof(atmos);
+const dof = isPhone() || !FX_OK ? null : createDof(atmos);
 // salida: tono, la luz del haz, viñeta y grano (y con el look, desenfoque y etalonaje)
 const output = new OutputPass();
 patchOutput(output, { atmos, dof });
 const pipe = createPipeline(renderer, scene, camera, {
-  ao: !isPhone(),
-  depth: !isPhone(),
-  atmos: isPhone() ? null : atmos,
+  ao: AO_OK,
+  depth: !isPhone() && FX_OK,
+  atmos: isPhone() || !FX_OK ? null : atmos,
+  type: FX_OK ? THREE.HalfFloatType : THREE.UnsignedByteType,
   bloom,
   dof,
   output,
@@ -431,6 +518,14 @@ const pipe = createPipeline(renderer, scene, camera, {
   pdParams: { lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 8 },
 });
 const gtao = pipe.gtao;
+// las gráficas flojas, con mapas de sombras más pequeños (se notan menos que los fotogramas perdidos)
+if (DEV.tier <= 1) {
+  scene.traverse((o) => {
+    if (o.isLight && o.castShadow) o.shadow.mapSize.multiplyScalar(0.5);
+  });
+}
+applyQuality(startLevel);
+quality.since = Infinity;
 
 // ───────── cámara: sentado en la silla, girando entre 4 vistas ─────────
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -559,40 +654,83 @@ function freeArea() {
   const fw = THREE.MathUtils.clamp(left / W, 0.25, 1);
   return { fw, fh: 0.82, sx: 1 - fw, sy: 0 };
 }
-async function focusOn(item) {
-  focused = item;
+// la cámara nunca sale del cuarto: a un palmo de las paredes, del suelo y del techo
+const ROOM_IN = { x: ROOM.w / 2 - 0.12, z: ROOM.d / 2 - 0.12, y0: 0.12, y1: ROOM.h - 0.12 };
+const inRoom = (p) => Math.abs(p.x) <= ROOM_IN.x && Math.abs(p.z) <= ROOM_IN.z && p.y >= ROOM_IN.y0 && p.y <= ROOM_IN.y1;
+// Dónde se pone la cámara para mirar algo: de frente (lo de la mesa, desde la silla), a la distancia
+// justa para que quepa en el hueco que deja la ficha, y desplazada para que quede en ese hueco
+function focusPose(item) {
   // (frame: una caja invisible para encuadrar algo que cambia al abrirse, como el cajón)
   const box = new THREE.Box3().setFromObject(item.frame ?? item.root);
   const center = box.getCenter(V(0, 0, 0));
   const size = box.getSize(V(0, 0, 0));
   // lo de la mesa se mira desde la silla; lo de las paredes, de frente a la pared
   const vp = VIEWS[view].pose();
-  const dir = (view === 0 ? base.pos.clone().sub(center) : vp.pos.clone().sub(vp.look)).setY(0).normalize();
+  const dir0 = (view === 0 ? base.pos.clone().sub(center) : vp.pos.clone().sub(vp.look)).setY(0).normalize();
   // en el móvil la cámara se queda más lejos y, de frente y a media altura, a veces se mete otro mueble
   // en medio: eso se mira un poco de lado y desde arriba
   const phone = isPhone();
-  if (phone && item.phoneYaw) dir.applyAxisAngle(UP, item.phoneYaw);
-  const right = V(0, 0, 0).crossVectors(dir.clone().negate(), UP).normalize();
-  const wObj = Math.abs(size.x * right.x) + Math.abs(size.z * right.z);
-  const dObj = Math.abs(size.x * dir.x) + Math.abs(size.z * dir.z);
-  // lo que está tumbado (el CV, la alfombrilla...) se mira desde arriba; algunos dicen cuánto
-  const pitch = (phone ? item.phonePitch : null) ?? item.pitch ?? (size.y < 0.45 * dObj ? 0.62 : 0.07);
-  const fwd = dir.clone().negate().multiplyScalar(Math.cos(pitch)).setY(-Math.sin(pitch)).normalize();
-  const upC = V(0, 0, 0).crossVectors(right, fwd).normalize();
+  if (phone && item.phoneYaw) dir0.applyAxisAngle(UP, item.phoneYaw);
   const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   const tanH = tanV * camera.aspect;
   const { fw, fh, sx, sy } = freeArea();
-  const hApp = size.y * Math.cos(pitch) + dObj * Math.sin(pitch);
-  const fit = Math.max(wObj / (2 * tanH * fw * 0.86), hApp / (2 * tanV * fh * 0.86));
-  const dist = THREE.MathUtils.clamp(fit, 0.36, 1.7) + 0.5 * (dObj * Math.cos(pitch) + size.y * Math.sin(pitch));
-  const pos = center.clone()
-    .addScaledVector(fwd, -dist)
-    .addScaledVector(right, sx * dist * tanH)
-    .addScaledVector(upC, -sy * dist * tanV);
+  const from = (dir) => {
+    const right = V(0, 0, 0).crossVectors(dir.clone().negate(), UP).normalize();
+    const wObj = Math.abs(size.x * right.x) + Math.abs(size.z * right.z);
+    const dObj = Math.abs(size.x * dir.x) + Math.abs(size.z * dir.z);
+    // lo que está tumbado (el CV, la alfombrilla...) se mira desde arriba; algunos dicen cuánto
+    const pitch = (phone ? item.phonePitch : null) ?? item.pitch ?? (size.y < 0.45 * dObj ? 0.62 : 0.07);
+    const fwd = dir.clone().negate().multiplyScalar(Math.cos(pitch)).setY(-Math.sin(pitch)).normalize();
+    const upC = V(0, 0, 0).crossVectors(right, fwd).normalize();
+    const hApp = size.y * Math.cos(pitch) + dObj * Math.sin(pitch);
+    const fit = Math.max(wObj / (2 * tanH * fw * 0.86), hApp / (2 * tanV * fh * 0.86));
+    const dist = THREE.MathUtils.clamp(fit, 0.36, 1.7) + 0.5 * (dObj * Math.cos(pitch) + size.y * Math.sin(pitch));
+    const pos = center.clone()
+      .addScaledVector(fwd, -dist)
+      .addScaledVector(right, sx * dist * tanH)
+      .addScaledVector(upC, -sy * dist * tanV);
+    return { pos, fwd };
+  };
+  let pose = from(dir0);
+  let fix = null; // (para las pruebas: si hubo que girar o acercar)
+  if (!inRoom(pose.pos)) {
+    // lo de los rincones (el rascador de Misi, junto a la pared) de frente se miraría desde detrás de la
+    // pared: se mira un poco de lado, lo justo para que la cámara quede dentro
+    let ok = null;
+    for (let deg = 6; deg <= 72 && !ok; deg += 6) {
+      for (const s of [1, -1]) {
+        const p = from(dir0.clone().applyAxisAngle(UP, THREE.MathUtils.degToRad(deg * s)));
+        if (inRoom(p.pos)) {
+          ok = p;
+          fix = `giro ${deg * s}°`;
+          break;
+        }
+      }
+    }
+    if (ok) pose = ok;
+    else {
+      // y si ni así, se acerca en línea recta hasta quedar dentro (sigue en el mismo sitio de la pantalla)
+      const off = pose.pos.clone().sub(center);
+      let lo = 0;
+      let hi = 1;
+      for (let i = 0; i < 12; i++) {
+        const k = (lo + hi) / 2;
+        if (inRoom(center.clone().addScaledVector(off, k))) lo = k;
+        else hi = k;
+      }
+      pose.pos.copy(center).addScaledVector(off, lo);
+      fix = `cerca ×${lo.toFixed(2)}`;
+    }
+  }
+  return { center, pos: pose.pos, look: pose.pos.clone().add(pose.fwd), fix };
+}
+async function focusOn(item) {
+  focused = item;
+  const { center, pos, look } = focusPose(item);
   state = 'moving';
   aim.p.copy(center);
   aim.mode = 'item';
-  await moveTo({ pos, look: pos.clone().add(fwd) }, 0.9);
+  await moveTo({ pos, look }, 0.9);
   state = 'focus';
 }
 async function zoomMonitor() {
@@ -682,7 +820,7 @@ async function action(a, srcItem = null) {
 // ───────── descubrir: destellos sobre lo que no has abierto, contador y logro al final ─────────
 const sparkles = createSparkles(scene);
 const NOT_COUNTED = /^(monitor|lamp|light|github|zoom|text|fig:|iaswitch)/;
-const foundKeys = [...new Set(items.filter((it) => !NOT_COUNTED.test(it.key)).map((it) => it.key))];
+const foundKeys = [...new Set(items.filter((it) => !it.hoverOnly && !NOT_COUNTED.test(it.key)).map((it) => it.key))];
 {
   // un destello por cosa y por vista, en la esquina de arriba (vista desde la silla) del objeto más alto
   scene.updateMatrixWorld(true);
@@ -788,6 +926,7 @@ if (PROJECT_KEYS.length && PROJECT_KEYS.every((k) => sparkles.has(k))) logros.ad
 if (sparkles.count === sparkles.total) logros.add('todo');
 const logrosBtn = $('#btn-logros');
 const logrosEl = $('#logros');
+let ajustes = null; // (la rueda de arriba: se monta al final)
 // los juegos se pueden repetir aunque ya tengas el logro; lo demás, una vez hecho, ya no lleva a ningún sitio
 const REPLAY = new Set(['voley', 'osu']);
 function renderLogros() {
@@ -828,6 +967,7 @@ function closeLogros() {
 }
 logrosBtn.addEventListener('click', () => {
   if (!logrosEl.hidden) return closeLogros();
+  ajustes?.close();
   renderLogros();
   logrosEl.hidden = false;
   logrosBtn.setAttribute('aria-expanded', 'true');
@@ -938,7 +1078,7 @@ function updateCue() {
 
 // ───────── lo que se puede pinchar brilla un poco a su alrededor (sin pasarse) ─────────
 // (cada pared se mira desde su vista: así el halo rodea a cada cosa tal y como se ve)
-const halos = createHalos(scene, items.filter((it) => it.key !== 'monitor'), {
+const halos = createHalos(scene, items.filter((it) => it.key !== 'monitor' && !it.hoverOnly), {
   eyes: { 'z-': VIEWS[0].pose().pos, 'x+': VIEWS[1].pose().pos, 'z+': VIEWS[2].pose().pos, 'x-': VIEWS[3].pose().pos },
 });
 
@@ -962,10 +1102,16 @@ const queue = [];
 let chatBusy = false;
 let turn = 0;
 const drops = [];
+// las visitas solo preguntan cuando el chat lleva un buen rato callado (ni preguntas ni respuestas ni
+// figuras saludando): así no se cruzan con lo que preguntas tú ni se mezclan las respuestas
+const QUIET_MS = 25000;
+let quietUntil = Infinity; // (hasta que el cuarto no se ve, nadie pregunta)
+const hushChat = () => (quietUntil = performance.now() + QUIET_MS + Math.random() * 5000);
+let suggested = [];
 const refreshSuggestions = () => {
   const pool = bank.filter((q) => !asked.has(q.i));
-  const list = (pool.length >= 3 ? pool : bank).slice(0, 3);
-  monitor.setSuggestions(list);
+  suggested = (pool.length >= 3 ? pool : bank).slice(0, 3);
+  monitor.setSuggestions(suggested);
 };
 refreshSuggestions();
 function ask(i, fromVisitor) {
@@ -976,6 +1122,7 @@ function ask(i, fromVisitor) {
   if (fromVisitor) desk.notifyPhone({ from: who, text: q.q });
   asked.add(i);
   refreshSuggestions();
+  hushChat();
   queue.push(q);
   if (!chatBusy) runQueue();
 }
@@ -983,6 +1130,8 @@ async function runQueue() {
   chatBusy = true;
   while (queue.length) await answer(queue.shift(), FIG_ORDER[turn++ % FIG_ORDER.length]);
   chatBusy = false;
+  // el rato de silencio cuenta desde la última respuesta, no desde la pregunta
+  hushChat();
 }
 async function answer(q, id) {
   const fig = figs[id];
@@ -1009,18 +1158,19 @@ async function answer(q, id) {
   // si algo se torció por el camino, la respuesta sale igual
   if (!dropped) reply();
 }
-// Una visita pregunta algo de vez en cuando (si estás mirando la mesa)
-function scheduleVisitor(delay) {
-  setTimeout(() => {
-    if (view === 0 && state === 'explore' && !panels.isOpen && !chatBusy && !queue.length && !document.hidden) {
-      const pool = bank.filter((q) => !asked.has(q.i));
-      const q = (pool.length ? pool : bank)[Math.floor(Math.random() * (pool.length || bank.length))];
-      ask(q.i, true);
-    }
-    scheduleVisitor(16000 + Math.random() * 9000);
-  }, delay);
-}
-scheduleVisitor(5000);
+// Una visita pregunta algo si el chat lleva ~25 s callado y llevas unos segundos mirando la mesa (sin
+// nada abierto y sin el ratón encima del chat, que es cuando vas a preguntar tú). Escoge una pregunta
+// que no esté en los botones: así no cambian justo cuando ibas a pulsar uno.
+let calm = 0;
+setInterval(() => {
+  const watching = view === 0 && state === 'explore' && !panels.isOpen && !monitor.fullOpen && !monitor.chatHover && !document.hidden;
+  calm = watching ? calm + 1 : 0;
+  if (calm < 3 || performance.now() < quietUntil || chatBusy || queue.length) return;
+  const free = (q) => !suggested.includes(q);
+  let pool = bank.filter((q) => !asked.has(q.i) && free(q));
+  if (!pool.length) pool = bank.filter(free);
+  ask(pool[Math.floor(Math.random() * pool.length)].i, true);
+}, 1000);
 
 async function wakeFigure(id) {
   const f = figs[id];
@@ -1028,6 +1178,7 @@ async function wakeFigure(id) {
   await hop(f, 0.035, 0.35);
   const { name, color } = FIGURES[id];
   if (!chatBusy) monitor.push({ fig: true, name, color, text: `Soy ${name}. Pregúntame algo sobre Darío con los botones de abajo ↓` });
+  hushChat();
 }
 
 // ───────── HUD ─────────
@@ -1059,6 +1210,7 @@ raycaster.params.Line.threshold = 0.002;
 raycaster.params.Points.threshold = 0.002;
 const ndc = new THREE.Vector2();
 let hovered = null;
+let peekTip = null;
 let aiming = false;
 let drag = null;
 const tip = $('#tip');
@@ -1112,14 +1264,20 @@ canvas.addEventListener('pointerup', (e) => {
     return;
   }
   ndc.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
-  const it = pick();
+  let it = pick();
+  if (it?.hoverOnly) {
+    // lo que solo dice lo que es (la taza) no se abre: pincharlo es como pinchar en vacío. En el móvil,
+    // donde no hay "pasar por encima", el toque enseña su nombre un momento
+    if (e.pointerType !== 'mouse' && state === 'explore') peekTip = { it, x: e.clientX, y: e.clientY, until: performance.now() + 1800 };
+    it = null;
+  }
   if (it && state !== 'moving') {
     hideHint();
     action(it.key, it);
   } else if (!it && (state === 'focus' || state === 'zoom')) back();
 });
 window.addEventListener('keydown', (e) => {
-  if (e.target.closest?.('input, textarea')) return;
+  if (e.target.closest?.('input, textarea, #ajustes')) return;
   if (e.key === 'Escape' && !logrosEl.hidden) return closeLogros();
   // con la tele abierta, D F J K son las teclas del osu!mania
   if (state === 'focus' && opened?.press && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -1140,6 +1298,9 @@ function resize() {
   const w = window.innerWidth;
   const h = window.innerHeight;
   if (!w || !h) return;
+  // (el tope de píxeles de cada escalón depende del tamaño de la ventana)
+  const pr = levelCfg(quality.level, w, h).pr;
+  if (Math.abs(renderer.getPixelRatio() - pr) > 1e-3) renderer.setPixelRatio(pr);
   camera.aspect = w / h;
   fovBase = w / h < 1 ? 68 : 50;
   camera.fov = fovBase;
@@ -1235,35 +1396,25 @@ function updateShadows(dt) {
 }
 
 // ───────── calidad adaptable ─────────
-// Con el cuarto ya a la vista se mide a cuántos fps va (sin el descanso de 30 fps). Si no llega, se baja
-// de escalón empezando por lo que menos se nota: primero la resolución en pantallas de alta densidad
-// (por encima de 1 apenas se aprecia), luego el antialiasing de 4 a 2 muestras, luego la resolución por
-// debajo de 1 y, lo último, la oclusión ambiental. Una vez calibrada, solo vuelve a bajar si el equipo se
-// queda corto un buen rato mientras lo usas (un portátil que se calienta, una ventana más grande...).
-const DPR = Math.min(window.devicePixelRatio || 1, 1.75);
-const LADDER = (() => {
-  const ao = gtao ? 1 : 0;
-  const one = Math.min(DPR, 1);
-  const raw = [
-    { msaa: 4, ao, pr: DPR }, // todo
-    { msaa: 4, ao, pr: Math.min(DPR, 1.5) },
-    { msaa: 4, ao, pr: Math.min(DPR, 1.25) },
-    { msaa: 4, ao, pr: one },
-    { msaa: 2, ao, pr: one },
-    { msaa: 2, ao, pr: one * 0.85 },
-    { msaa: 2, ao, pr: one * 0.75 },
-    { msaa: 2, ao: 0, pr: one * 0.75 },
-    { msaa: 0, ao: 0, pr: one * 0.65 },
-  ];
-  const same = (a, b) => a.msaa === b.msaa && a.ao === b.ao && Math.abs(a.pr - b.pr) < 1e-3;
-  return raw.filter((q, i) => i === 0 || !same(q, raw[i - 1]));
-})();
-const quality = { level: 0, calibrated: false, locked: false, since: Infinity, t0: 0, prev: 0, dts: [], low: 0, fps: 0 };
+// Con el cuarto ya a la vista se mide a cuántos fps va (sin el descanso de 30 fps), contando con lo que
+// da la pantalla: a 60 Hz se pide llegar a 45; si el navegador va a 30 (ahorro de batería), a 22. Se
+// empieza por lo que se espera de la gráfica (o por lo que salió la última vez en este equipo):
+//  · si no llega, se baja de escalón empezando por lo que menos se nota (la resolución en pantallas de
+//    alta densidad, el antialiasing, la resolución por debajo de 1, la oclusión, el haz y el
+//    desenfoque y, lo último, el brillo);
+//  · si va sobrado, se prueba uno mejor (y si no lo aguanta, se vuelve);
+//  · si ni en el último llega, se pinta a la mitad de fotogramas pero a ritmo constante (y de vez en
+//    cuando se vuelve a probar el ritmo entero, también en la visita siguiente).
+// Una vez calibrada, solo vuelve a bajar si el equipo se queda corto un buen rato mientras lo usas (un
+// portátil que se calienta, una ventana más grande...). Lo que sale se recuerda para la próxima visita.
 function applyQuality(level) {
-  const q = LADDER[level];
+  const q = levelCfg(level);
   quality.level = level;
   pipe.setMSAA(q.msaa);
   pipe.setAO(q.ao > 0);
+  if (pipe.haze) pipe.haze.enabled = q.haze;
+  bloom.enabled = q.bloom;
+  atmos.motes.visible = q.motes;
   if (Math.abs(renderer.getPixelRatio() - q.pr) > 1e-3) {
     renderer.setPixelRatio(q.pr);
     resize();
@@ -1272,6 +1423,26 @@ function applyQuality(level) {
   // la siguiente medida empieza de cero, cuando el cambio ya se ha asentado
   quality.t0 = 0;
   quality.since = Math.max(quality.since === Infinity ? 0 : quality.since, performance.now() + 500);
+}
+function saveQuality() {
+  remember(DEV, { level: quality.level, slow: pacer.slow, hz: pacer.hz });
+}
+function settleQuality() {
+  quality.calibrated = true;
+  quality.probe = null;
+  saveQuality();
+  // si ni así llega, se dice (una vez): el CV en texto está a un clic
+  if (!quality.warned && quality.fps < 0.6 * pacer.fps) {
+    quality.warned = true;
+    toast('pc', 'Tu equipo va justo', 'Si el cuarto va a tirones, tienes el CV en texto arriba a la derecha');
+  }
+}
+// a la mitad de fotogramas (pero constantes); el ritmo entero se vuelve a probar más adelante
+function halfRate(now) {
+  pacer.slow = 2;
+  quality.since = now + 500;
+  quality.fullAt = now + quality.fullWait;
+  quality.fullWait *= 2;
 }
 function adaptQuality(now, resting) {
   if (quality.locked || resting || document.hidden || state === 'moving' || now < quality.since) {
@@ -1289,20 +1460,130 @@ function adaptQuality(now, resting) {
   // el ritmo de un fotograma típico (la mediana): un tirón suelto no decide nada
   const dts = quality.dts.sort((a, b) => a - b);
   const fps = 1000 / dts[dts.length >> 1];
-  quality.fps = fps;
   quality.t0 = 0;
-  const last = LADDER.length - 1;
-  if (!quality.calibrated) {
-    if (fps >= 45 || quality.level >= last) quality.calibrated = true;
-    else applyQuality(Math.min(last, quality.level + (fps < 25 ? 2 : 1)));
+  const cap = pacer.fps; // lo que deja la pantalla (y el ritmo elegido)
+  // sin el foco, hay navegadores (y apps que enseñan la página en un panel) que la frenan desde fuera, a
+  // 30 fps o a 3: eso no es la gráfica. Así que, sin el foco, una medida baja no cuenta (ni para bajar
+  // ni para recordarlo); una buena sí, porque frenar desde fuera nunca hace que vaya más rápido
+  if (fps < 0.75 * cap && !document.hasFocus()) return;
+  quality.fps = fps;
+  // probando el ritmo entero (venía de ir a la mitad): si lo aguanta, se queda; si no, otra vez a la mitad
+  if (quality.fullTry) {
+    quality.fullTry = false;
+    if (fps < 0.75 * cap) {
+      halfRate(now);
+      return quality.calibrated ? saveQuality() : settleQuality();
+    }
+    // lo aguanta: lo que frenaba ya no está, así que se recalibra (y puede recuperar lo que bajó por ello)
+    saveQuality();
+    quality.calibrated = false;
+    quality.ups = Math.max(quality.ups, 2);
+  }
+  // a la mitad de fotogramas y sobrado: se prueba el ritmo entero (lo que frenaba pudo ser pasajero, o de
+  // la visita anterior), con cada vez más espera entre pruebas
+  if (pacer.slow === 2 && quality.fullLeft > 0 && now >= quality.fullAt && fps >= 0.95 * cap) {
+    quality.fullLeft--;
+    quality.fullTry = true;
+    pacer.slow = 1;
+    quality.since = now + 500;
     return;
   }
-  quality.low = fps < 30 ? quality.low + 1 : 0;
-  if (quality.low >= 3 && quality.level < last) {
+  const down = lowerLevel(quality.level);
+  if (!quality.calibrated) {
+    // si bajar no ha servido de nada, lo que no llega es el procesador, no la gráfica: se vuelve a la
+    // calidad de antes (no tiene sentido verlo peor) y se pinta a la mitad de fotogramas, constantes
+    if (quality.drop && fps < quality.drop.fps * 1.08) {
+      applyQuality(quality.drop.from);
+      quality.drop = null;
+      if (fps < 0.6 * cap && pacer.slow === 1) halfRate(now);
+      return settleQuality();
+    }
+    quality.drop = null;
+    // probando un escalón mejor: si lo aguanta, se queda (y prueba otro si le quedan); si no, vuelve
+    if (quality.probe !== null) {
+      const back = quality.probe;
+      quality.probe = null;
+      if (fps < 0.9 * cap) {
+        quality.ups = 0;
+        applyQuality(back);
+        return settleQuality();
+      }
+    }
+    if (fps >= 0.75 * cap) {
+      const up = higherLevel(quality.level);
+      if (quality.ups > 0 && fps >= 0.95 * cap && up !== quality.level) {
+        quality.ups--;
+        quality.probe = quality.level;
+        applyQuality(up);
+        return;
+      }
+      return settleQuality();
+    }
+    quality.ups = 0; // si ha tenido que bajar, ya no se prueba a subir
+    if (down !== quality.level) {
+      quality.drop = { from: quality.level, fps };
+      applyQuality(fps < 0.42 * cap ? lowerLevel(down) : down);
+      return;
+    }
+    // en el último escalón y lejos de lo que pide la pantalla: la mitad de fotogramas, pero constantes
+    if (fps < 0.6 * cap && pacer.slow === 1) return halfRate(now);
+    return settleQuality();
+  }
+  quality.low = fps < 0.5 * cap ? quality.low + 1 : 0;
+  if (quality.low >= 3) {
     quality.low = 0;
-    applyQuality(quality.level + 1);
+    if (down !== quality.level) applyQuality(down);
+    else if (pacer.slow === 1) halfRate(now);
+    else return;
+    saveQuality();
   }
 }
+// desde los ajustes: fija (se queda, aunque vaya lento) o automática (se vuelve a medir desde lo que salió
+// la última vez en este equipo). Lo elegido se recuerda
+function setQualityMode(mode) {
+  if (!MODES.includes(mode)) return;
+  quality.mode = mode;
+  try {
+    if (mode === 'auto') localStorage.removeItem(MODE_KEY);
+    else localStorage.setItem(MODE_KEY, mode);
+  } catch {
+    /* sin almacenamiento: vale para esta visita */
+  }
+  quality.drop = quality.probe = null;
+  quality.fullTry = false;
+  quality.low = 0;
+  pacer.slow = 1;
+  if (mode === 'auto') {
+    const r = recall(DEV);
+    quality.locked = quality.calibrated = false;
+    quality.ups = r ? 1 : 3;
+    quality.fullAt = 0;
+    quality.fullWait = 30000;
+    quality.fullLeft = 3;
+    applyQuality(autoStart(r));
+  } else {
+    quality.locked = quality.calibrated = true;
+    applyQuality(presetLevel(mode));
+  }
+}
+// lo que enseñan los ajustes: cuántas rayitas de calidad (de las que hay distintas en esta pantalla), si se
+// está midiendo, a qué ritmo va y cuántos fotogramas lleva pintados (para contar los fps)
+function qualityInfo() {
+  const d = distinctLevels();
+  const cfg = levelCfg(quality.level);
+  const at = d.findIndex((i) => sameCfg(levelCfg(i), cfg));
+  return { mode: quality.mode, bars: d.length - (at < 0 ? d.length - 1 : at), of: d.length, calibrated: quality.calibrated, slow: pacer.slow, hz: pacer.hz, cap: pacer.fps, resting: restGap(performance.now()) > 0, drawn };
+}
+// si cambian los hercios (otra pantalla, el ahorro de batería que se enciende...), se vuelve a calibrar
+pacer.onChange = () => {
+  if (!quality.calibrated || quality.locked) return;
+  quality.calibrated = false;
+  quality.ups = 0;
+  quality.fullTry = false;
+  pacer.slow = 1;
+  quality.t0 = 0;
+  quality.since = performance.now() + 500;
+};
 
 // ───────── descanso: si no tocas nada, el cuarto sigue vivo pero a 30 fps (la mitad de trabajo) ─────────
 // En cuanto mueves el ratón, pulsas algo, la cámara viaja, una IA sale a contestar o juegas (vóley, osu!),
@@ -1334,11 +1615,19 @@ let hasPrevAim = false;
 // si se mueve lo de debajo); comprobar cada fotograma todos los triángulos del cuarto salía caro
 const under = { x: NaN, y: NaN, t: 0, it: null, cam: new THREE.Matrix4() };
 let lastFrame = 0;
-function frame() {
+let skipped = false;
+let drawn = 0; // (fotogramas pintados: los ajustes cuentan con ellos los fps)
+function frame(time) {
   const now = performance.now();
-  const gap = restGap(now);
-  if (gap && now - lastFrame < gap - 4) return; // descanso: este refresco de pantalla se lo salta
-  lastFrame = now;
+  const ts = time ?? now;
+  // descanso (30 fps quieto) o ritmo de la pantalla (en una de 120/144 Hz, ~60-72): este refresco se salta
+  const rest = restGap(now);
+  const gap = Math.max(rest, pacer.gap);
+  pacer.tick(ts, skipped);
+  skipped = !!gap && ts - lastFrame < gap - pacer.slack;
+  if (skipped) return;
+  lastFrame = ts;
+  drawn++;
   const dt = Math.min(clock.getDelta(), 0.1) * timeScale;
   t += dt;
   updateTweens(dt);
@@ -1380,7 +1669,7 @@ function frame() {
   const aimNow = state === 'focus' && !!opened?.aim && opened.aim(raycaster.ray, pointer.inside && !drag);
   if (aimNow !== aiming) {
     aiming = aimNow;
-    document.body.classList.toggle('hovering', aimNow || !!hovered);
+    document.body.classList.toggle('hovering', aimNow || (!!hovered && !hovered.hoverOnly));
   }
 
   updateCue();
@@ -1398,9 +1687,16 @@ function frame() {
     }
     it = under.it;
   } else under.t = 0;
+  // (el nombre de la taza tras un toque en el móvil, donde está el dedo)
+  let at = pointer;
+  if (peekTip && (now > peekTip.until || state !== 'explore' || panels.isOpen)) peekTip = null;
+  if (!it && peekTip) {
+    it = peekTip.it;
+    at = peekTip;
+  }
   if (it !== hovered) {
     hovered = it;
-    document.body.classList.toggle('hovering', !!it);
+    document.body.classList.toggle('hovering', !!it && !it.hoverOnly);
     tip.textContent = it?.label ?? '';
   }
   tip.classList.toggle('on', !!it);
@@ -1408,10 +1704,11 @@ function frame() {
     // que no se salga por los bordes de la ventana
     const w = tip.offsetWidth;
     const h = tip.offsetHeight;
-    let x = pointer.x + 16;
-    let y = pointer.y + 18;
-    if (x + w > window.innerWidth - 8) x = pointer.x - w - 12;
-    if (y + h > window.innerHeight - 8) y = pointer.y - h - 12;
+    // (con el dedo, encima de él, que si no lo tapa)
+    let x = at === pointer ? at.x + 16 : at.x - w / 2;
+    let y = at === pointer ? at.y + 18 : at.y - h - 30;
+    if (x + w > window.innerWidth - 8) x = at === pointer ? at.x - w - 12 : window.innerWidth - 8 - w;
+    if (y + h > window.innerHeight - 8) y = at.y - h - 12;
     tip.style.transform = `translate(${Math.max(8, x)}px, ${Math.max(8, y)}px)`;
   }
 
@@ -1432,7 +1729,8 @@ function frame() {
   // enfoque: lo que miras, nítido; explorando solo se desenfoca lo que queda detrás (la ciudad)
   if (dof) {
     const dist = camera.position.distanceTo(aim.p);
-    if (aim.mode === 'item') dof.set(dist, 0.55 * THREE.MathUtils.clamp(dist / 1.3, 0.3, 1), 1); // de cerca, menos desenfoque
+    if (!levelCfg(quality.level).dof) dof.set(dist, 0, 0);
+    else if (aim.mode === 'item') dof.set(dist, 0.55 * THREE.MathUtils.clamp(dist / 1.3, 0.3, 1), 1); // de cerca, menos desenfoque
     else if (aim.mode === 'zoom') dof.set(dist, 0, 0);
     else dof.set(dist, 0.5, 0);
     dof.update(dt, camera);
@@ -1459,7 +1757,7 @@ function frame() {
 
   merger.update();
   updateShadows(dt);
-  adaptQuality(now, gap > 0);
+  adaptQuality(now, rest > 0);
   pipe.render(dt);
   placeScreen(screenVisible);
   // lo que tarda el procesador en preparar el fotograma (para saber si el que no llega es él o la gráfica)
@@ -1500,17 +1798,30 @@ const merger = createMerger(scene, {
     quality.since = Math.max(quality.since, performance.now() + 300);
   },
 });
+pacer.stopOwn();
 renderer.setAnimationLoop(frame);
 merger.start();
 
 window.__ready = true;
 performance.mark('cuarto:listo', { detail: renderer.info.programs?.length });
+hushChat(); // la primera visita, cuando ya llevas un rato en el cuarto
 setTimeout(() => loader.classList.add('off'), 300);
 // la calidad se calibra cuando el cuarto ya se ve (sin la pantalla de carga fundiéndose encima)
 quality.since = performance.now() + 1400;
-document.body.dataset.quality = '0';
-if (CV.song?.src) createMusic(CV.song, { isPhone });
-else $('#btn-music').remove();
+// sin tarjeta gráfica (lo pinta el procesador) se avisa nada más entrar
+if (DEV.tier === 0 && DEV.forced === null) {
+  quality.warned = true;
+  setTimeout(() => toast('pc', 'Sin tarjeta gráfica', 'Tu navegador pinta el cuarto sin la gráfica: irá a saltos. Tienes el CV en texto arriba a la derecha'), 1500);
+}
+const music = CV.song?.src ? createMusic(CV.song, { isPhone }) : null;
+if (!music) $('#btn-music').remove();
+ajustes = createAjustes({
+  music,
+  closeLogros,
+  quality: { setMode: setQualityMode, info: qualityInfo },
+  gpu: DEV.gpu,
+  software: gpuTier(DEV.gpu, DEV.mobile) === 0,
+});
 window.room = {
   THREE, merger, halos, scene, camera, items, figs, action, goView, ask, renderer, pipeline: pipe, passes: { gtao, bloom, dof: dof?.pass }, back,
   get timeScale() {
@@ -1521,13 +1832,21 @@ window.room = {
   },
   // calidad: el escalón actual y lo medido; setQuality(n, fija) para las pruebas
   get quality() {
-    return { level: quality.level, calibrated: quality.calibrated, fps: Math.round(quality.fps), ladder: LADDER, gpuMs: +pipe.timing.gpuMs.toFixed(2), cpuMs: +(quality.cpu || 0).toFixed(2) };
+    return {
+      mode: quality.mode, level: quality.level, start: quality.start, calibrated: quality.calibrated, locked: quality.locked, fps: Math.round(quality.fps),
+      cfg: levelCfg(quality.level), ladder: LEVELS.map((_, i) => levelCfg(i)), saved: !!savedQ,
+      hz: pacer.hz, cap: +pacer.fps.toFixed(1), slow: pacer.slow, measured: pacer.measured,
+      device: { gpu: DEV.gpu, tier: DEV.tier, known: DEV.known, mobile: DEV.mobile, cores: DEV.cores, mem: DEV.mem, floatRT: DEV.floatRT, forced: DEV.forced },
+      gpuMs: +pipe.timing.gpuMs.toFixed(2), cpuMs: +(quality.cpu || 0).toFixed(2),
+    };
   },
   setQuality(level, lock = true) {
-    applyQuality(Math.max(0, Math.min(LADDER.length - 1, level)));
+    applyQuality(Math.max(0, Math.min(LEVELS.length - 1, level)));
     quality.calibrated = true;
     quality.locked = lock;
   },
+  // dónde se pondría la cámara para mirar cada cosa (para las pruebas)
+  focusPose: (it) => focusPose(it),
   // (para las capturas de prueba: deja la cámara en un sitio y enfoca un punto)
   peek(p, l) {
     state = 'focus';

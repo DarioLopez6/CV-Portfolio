@@ -158,6 +158,10 @@ export function createMonitor(cv, { onAction, onAsk }) {
     get fullOpen() {
       return full.classList.contains('on');
     },
+    // con el ratón encima del chat (vas a preguntar), las visitas esperan
+    get chatHover() {
+      return roots.some((r) => r.querySelector('.w-chat')?.matches(':hover'));
+    },
     // atajo del logro de las IAs: las preguntas parpadean un momento (a pantalla completa, se baja hasta ellas)
     nudgeAsk() {
       roots.forEach((r) => {

@@ -63,7 +63,8 @@ const saveVol = (v) => {
   }
 };
 // el altavoz de píxeles junto a la barra del volumen: con una onda, con dos o tachado si está a cero
-function speaker(v) {
+// (también lo usan los ajustes, que tienen el mismo volumen)
+export function speaker(v) {
   const px = [[0, 2, 2, 4], [2, 1, 1, 6], [3, 0, 1, 8]];
   if (v <= 0) px.push([5, 2, 1, 1], [8, 2, 1, 1], [6, 3, 2, 2], [5, 5, 1, 1], [8, 5, 1, 1]);
   else {
@@ -193,6 +194,7 @@ export function createMusic(song, { isPhone }) {
   const btn = document.getElementById('btn-music');
   const full = document.getElementById('os-full');
   const logros = document.getElementById('logros');
+  const ajustes = document.getElementById('ajustes');
   const loader = document.getElementById('loader');
   const body = document.body;
   const pp = win.querySelector('.mu-pp');
@@ -224,6 +226,8 @@ export function createMusic(song, { isPhone }) {
   let pauseT = 0;
   let raf = 0;
   let last = 0;
+  const subs = new Set(); // (los ajustes: se enteran de cada cambio)
+  const emit = () => subs.forEach((f) => f());
   // p: hasta dónde va la cinta que se ve (sigue a la canción y, si la mueves, corre hasta alcanzarla)
   const tape = { aL: 0, aR: 0, rL: R_MAX, rR: R_MIN, p: 0 };
 
@@ -234,7 +238,7 @@ export function createMusic(song, { isPhone }) {
   by.textContent = byText;
 
   // minimizado no se ve, y en el móvil solo con el cuarto despejado (la música sigue sonando igual)
-  const canShow = () => !mini && (!isPhone() || (body.dataset.state === 'explore' && !full.classList.contains('on') && logros.hidden));
+  const canShow = () => !mini && (!isPhone() || (body.dataset.state === 'explore' && !full.classList.contains('on') && logros.hidden && (!ajustes || ajustes.hidden)));
   const length = () => Math.min(song.loopEnd ?? Infinity, audio?.duration || song.loopEnd || 1);
 
   function sync() {
@@ -260,6 +264,7 @@ export function createMusic(song, { isPhone }) {
     by.textContent = failed ? 'No se ha podido cargar la canción' : byText;
     win.classList.toggle('err', failed);
     if (vis) kick();
+    emit();
   }
   // vuelve a mover los carretes y el ecualizador si estaban quietos
   function kick() {
@@ -392,6 +397,12 @@ export function createMusic(song, { isPhone }) {
   function frame(now) {
     raf = 0;
     if (!open || win.hidden || document.hidden) return;
+    // a ~30 por segundo basta (los carretes giran despacio): en una pantalla de 120 Hz o en un móvil
+    // justo, el resto del tiempo es para el cuarto
+    if (now - last < 30) {
+      raf = requestAnimationFrame(frame);
+      return;
+    }
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     const p = audio ? Math.min(1, audio.currentTime / length()) : 0;
@@ -558,12 +569,16 @@ export function createMusic(song, { isPhone }) {
   };
   volBar.value = String(Math.round(vol * 100));
   paintVol();
-  volBar.addEventListener('input', () => {
-    vol = volBar.value / 100;
+  // (la misma, desde la barra del reproductor o desde la de los ajustes)
+  function setVolume(v) {
+    vol = Math.min(1, Math.max(0, v));
     saveVol(vol);
     applyVolume(0.08);
+    if (+volBar.value !== Math.round(vol * 100)) volBar.value = String(Math.round(vol * 100));
     paintVol();
-  });
+    emit();
+  }
+  volBar.addEventListener('input', () => setVolume(volBar.value / 100));
   // con el ratón, al soltar la barra se le quita el foco: así las flechas vuelven a girar el cuarto
   for (const r of [seek, volBar]) {
     r.addEventListener('pointerup', () => setTimeout(() => r.blur(), 0));
@@ -608,10 +623,11 @@ export function createMusic(song, { isPhone }) {
   loadWatch.observe(loader, { attributes: true, attributeFilter: ['class'] });
   onLoaded();
 
-  // en el móvil lo esconden las fichas, el CV a pantalla completa y la lista de logros
+  // en el móvil lo esconden las fichas, el CV a pantalla completa, la lista de logros y los ajustes
   new MutationObserver(sync).observe(body, { attributes: true, attributeFilter: ['data-state'] });
   new MutationObserver(sync).observe(full, { attributes: true, attributeFilter: ['class'] });
   new MutationObserver(sync).observe(logros, { attributes: true, attributeFilter: ['hidden'] });
+  if (ajustes) new MutationObserver(sync).observe(ajustes, { attributes: true, attributeFilter: ['hidden'] });
   addEventListener('resize', sync);
   progress();
   drawTape(cv, song.title, tape);
@@ -620,11 +636,19 @@ export function createMusic(song, { isPhone }) {
   return {
     start,
     stop,
+    setVolume,
     get open() {
       return open;
     },
     get playing() {
       return playing;
+    },
+    get volume() {
+      return vol;
+    },
+    subscribe(f) {
+      subs.add(f);
+      return () => subs.delete(f);
     },
   };
 }
