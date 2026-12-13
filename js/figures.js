@@ -469,12 +469,17 @@ function idleActs(figs, t) {
 
 // Un salto pequeño (cuando la pinchas o se despierta)
 export async function hop(f, height = 0.03, dur = 0.35) {
+  // si ya está en el aire (su gesto de reposo, otro clic...), espera a que caiga: con dos saltos a la vez
+  // se quedaba flotando sobre el soporte
+  while (f.hopping) await f.hopping;
   const y0 = f.body.position.y;
-  await tween(dur, (e) => {
+  const p = (f.hopping = tween(dur, (e) => {
     f.body.position.y = y0 + Math.sin(e * Math.PI) * height;
     const sq = 1 + Math.sin(e * Math.PI) * 0.12;
     f.body.scale.set(1 / Math.sqrt(sq), sq, 1 / Math.sqrt(sq));
-  }, Ease.linear);
+  }, Ease.linear));
+  await p;
+  if (f.hopping === p) f.hopping = null;
   f.body.position.y = y0;
 }
 

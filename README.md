@@ -20,7 +20,7 @@ En lugar de una página con secciones, mi portfolio es mi cuarto de noche en 3D.
 ## Qué se puede hacer
 
 - **Abrir cualquier cosa.** Lo que se puede pinchar tiene un halo suave, y lo que aún no has visto lleva un destello. La cámara se acerca y se abre su ficha al lado.
-- **Preguntar a las IAs.** Las figuras de la mesa son Claude, Gemini, ChatGPT, DeepSeek y Perplexity. Contestan por turnos preguntas sobre mí, cada una con su propia animación, y de vez en cuando llega al monitor y al móvil la pregunta de un visitante. El interruptor rojo que tienen al lado apaga esas animaciones: siguen contestando, pero sin moverse del soporte.
+- **Preguntar a las IAs.** Las figuras de la mesa son Claude, Gemini, ChatGPT, DeepSeek y Perplexity. Contestan por turnos preguntas sobre mí, cada una con su propia animación. Si pinchas una, se presenta y la siguiente pregunta la contesta ella. De vez en cuando llega al monitor y al móvil la pregunta de un visitante. El interruptor rojo que tienen al lado apaga esas animaciones: siguen contestando, pero sin moverse del soporte.
 - **Probar los proyectos.** Las demos de IPOkemon y TPV Orders imitan la interfaz original, e isi-petracker es una versión simplificada para probar la idea. Son recreaciones: los proyectos reales son más completos.
 - **Jugar.** En la pista de vóley se dan toques para que el balón no caiga, y en la tele se juega al osu!mania con las teclas D, F, J y K (o tocando la pantalla en el móvil). Los dos guardan tu mejor marca.
 - **Descubrir.** Una barra indica cuánto del cuarto has visto, y el trofeo de al lado guarda nueve logros. Desde la lista de logros, cada uno te lleva a donde se consigue.

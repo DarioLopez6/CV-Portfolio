@@ -1096,11 +1096,14 @@ $('#panel .pw-x').addEventListener('click', back);
 // ───────── chat: preguntas de visitas y figuras que responden ─────────
 // Las figuras salen por turnos, siempre en el mismo orden, y las preguntas esperan en cola:
 // así salen todas y no se pierde ninguna pregunta aunque pulses varias seguidas.
+// Si pinchas una, se presenta («Soy Gemini. Pregúntame algo…») y la siguiente pregunta que llegue, tuya o
+// de una visita, la contesta ella; después los turnos siguen a partir de ella.
 const bank = questionBank(CV);
 const asked = new Set();
-const queue = [];
+const queue = []; // (preguntas y, si se pinchó una figura mientras otras contestaban, su presentación)
 let chatBusy = false;
 let turn = 0;
+let invited = null; // (la que se ha presentado y espera su pregunta)
 const drops = [];
 // las visitas solo preguntan cuando el chat lleva un buen rato callado (ni preguntas ni respuestas ni
 // figuras saludando): así no se cruzan con lo que preguntas tú ni se mezclan las respuestas
@@ -1128,10 +1131,30 @@ function ask(i, fromVisitor) {
 }
 async function runQueue() {
   chatBusy = true;
-  while (queue.length) await answer(queue.shift(), FIG_ORDER[turn++ % FIG_ORDER.length]);
+  while (queue.length) {
+    const job = queue.shift();
+    if (!job.intro) await answer(job, nextFigure());
+    else {
+      introduce(job.intro);
+      await hop(figs[job.intro], 0.035, 0.35);
+    }
+  }
   chatBusy = false;
   // el rato de silencio cuenta desde la última respuesta, no desde la pregunta
   hushChat();
+}
+// quién contesta: la que se ha presentado, si hay una esperando; si no, la siguiente en turno
+function nextFigure() {
+  if (!invited) return FIG_ORDER[turn++ % FIG_ORDER.length];
+  const id = invited;
+  invited = null;
+  turn = FIG_ORDER.indexOf(id) + 1;
+  return id;
+}
+function introduce(id) {
+  const { name, color } = FIGURES[id];
+  monitor.push({ fig: true, name, color, text: `Soy ${name}. Pregúntame algo sobre Darío con los botones de abajo ↓` });
+  invited = id;
 }
 async function answer(q, id) {
   const fig = figs[id];
@@ -1172,13 +1195,19 @@ setInterval(() => {
   ask(pool[Math.floor(Math.random() * pool.length)].i, true);
 }, 1000);
 
-async function wakeFigure(id) {
+// Al pincharla da un saltito y se presenta. Si otras están contestando, se presenta cuando acaben (así no
+// se mezclan los mensajes): lo que preguntaste antes de pincharla sigue su turno y lo de después es suyo.
+// Pinchar otra antes de preguntar nada cambia quién contesta; la misma dos veces no se repite.
+function wakeFigure(id) {
   const f = figs[id];
-  if (f.busy) return;
-  await hop(f, 0.035, 0.35);
-  const { name, color } = FIGURES[id];
-  if (!chatBusy) monitor.push({ fig: true, name, color, text: `Soy ${name}. Pregúntame algo sobre Darío con los botones de abajo ↓` });
+  if (f.busy) return; // (está yendo a por una respuesta)
+  if (chatBusy || queue.length) {
+    const last = queue[queue.length - 1];
+    if (last?.intro) last.intro = id;
+    else queue.push({ intro: id });
+  } else if (invited !== id) introduce(id);
   hushChat();
+  return hop(f, 0.035, 0.35);
 }
 
 // ───────── HUD ─────────
