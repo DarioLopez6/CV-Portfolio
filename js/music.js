@@ -90,17 +90,13 @@ function dot(x, cx, cy, r) {
   x.arc(cx, cy, r, 0, Math.PI * 2);
   x.fill();
 }
-function drawTape(cv, title, s) {
-  const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
-  const w = Math.round(TW * dpr);
-  const h = Math.round(TH * dpr);
-  if (cv.width !== w || cv.height !== h) {
-    cv.width = w;
-    cv.height = h;
-  }
-  const x = cv.getContext('2d');
-  x.setTransform(dpr, 0, 0, dpr, 0, 0);
-  x.clearRect(0, 0, TW, TH);
+// lo que no se mueve de la cinta (carcasa, etiqueta, ventana, cabezales y tornillos) se pinta una vez en
+// otro lienzo: cada fotograma se copia y encima van los carretes, que es lo único que gira. Nada de lo de
+// abajo pisa la ventana, así que sale igual que pintándolo todo en orden
+const TAPE_FONT = '600 6.5px "Pixelify Sans", monospace';
+const tapeBase = { cv: null, key: '' };
+let tapeFont = false;
+function drawTapeBase(x, title) {
   // carcasa
   shape(x, 1, 1, TW - 2, TH - 2, 5);
   x.fillStyle = '#1b1f3d';
@@ -115,16 +111,59 @@ function drawTape(cv, title, s) {
   x.fillStyle = '#ff5ec8';
   x.fillRect(6, 26.4, TW - 12, 2.4);
   x.fillStyle = '#1b1f3d';
-  x.font = '600 6.5px "Pixelify Sans", monospace';
+  x.font = TAPE_FONT;
   x.textBaseline = 'top';
   x.fillText(title.toUpperCase(), 10, 6.6);
   x.fillText('A', TW - 14.5, 6.6);
-  // la ventana, con la cinta enrollada en cada carrete (lo que se ve de ella)
-  const cy = 19;
-  const reels = [[25, s.rL, s.aL], [TW - 25, s.rR, s.aR]];
+  // la ventana
   shape(x, 15, 13.5, TW - 30, 11, 3);
   x.fillStyle = '#07080f';
   x.fill();
+  // abajo, la zona de los cabezales, y los tornillos
+  x.beginPath();
+  x.moveTo(16, TH - 1.5);
+  x.lineTo(20, 33);
+  x.lineTo(TW - 20, 33);
+  x.lineTo(TW - 16, TH - 1.5);
+  x.closePath();
+  x.fillStyle = '#12152c';
+  x.fill();
+  x.lineWidth = 1;
+  x.strokeStyle = '#8a8fc0';
+  x.stroke();
+  x.fillStyle = '#07080f';
+  for (const hx of [27, TW - 27]) dot(x, hx, 38.6, 1.7);
+  x.fillStyle = '#8a8fc0';
+  for (const [sx, sy] of [[4.6, 4.6], [TW - 4.6, 4.6], [4.6, TH - 4.6], [TW - 4.6, TH - 4.6], [TW / 2, 38.6]]) dot(x, sx, sy, 1.1);
+}
+function drawTape(cv, title, s) {
+  const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+  const w = Math.round(TW * dpr);
+  const h = Math.round(TH * dpr);
+  if (cv.width !== w || cv.height !== h) {
+    cv.width = w;
+    cv.height = h;
+  }
+  // (se rehace si cambia el tamaño o el título, y una vez más cuando llega la letra pixelada)
+  tapeFont ||= !document.fonts || document.fonts.check(TAPE_FONT);
+  const key = `${w}x${h}|${title}|${tapeFont}`;
+  if (tapeBase.key !== key) {
+    const b = (tapeBase.cv ??= document.createElement('canvas'));
+    b.width = w;
+    b.height = h;
+    const bx = b.getContext('2d');
+    bx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawTapeBase(bx, title);
+    tapeBase.key = key;
+  }
+  const x = cv.getContext('2d');
+  x.setTransform(1, 0, 0, 1, 0, 0);
+  x.clearRect(0, 0, w, h);
+  x.drawImage(tapeBase.cv, 0, 0);
+  x.setTransform(dpr, 0, 0, dpr, 0, 0);
+  // por la ventana, la cinta enrollada en cada carrete (lo que se ve de ella)
+  const cy = 19;
+  const reels = [[25, s.rL, s.aL], [TW - 25, s.rR, s.aR]];
   x.save();
   shape(x, 15, 13.5, TW - 30, 11, 3);
   x.clip();
@@ -147,22 +186,6 @@ function drawTape(cv, title, s) {
     }
     dot(x, cx, cy, 1.05);
   }
-  // abajo, la zona de los cabezales, y los tornillos
-  x.beginPath();
-  x.moveTo(16, TH - 1.5);
-  x.lineTo(20, 33);
-  x.lineTo(TW - 20, 33);
-  x.lineTo(TW - 16, TH - 1.5);
-  x.closePath();
-  x.fillStyle = '#12152c';
-  x.fill();
-  x.lineWidth = 1;
-  x.strokeStyle = '#8a8fc0';
-  x.stroke();
-  x.fillStyle = '#07080f';
-  for (const hx of [27, TW - 27]) dot(x, hx, 38.6, 1.7);
-  x.fillStyle = '#8a8fc0';
-  for (const [sx, sy] of [[4.6, 4.6], [TW - 4.6, 4.6], [4.6, TH - 4.6], [TW - 4.6, TH - 4.6], [TW / 2, 38.6]]) dot(x, sx, sy, 1.1);
 }
 
 export function createMusic(song, { isPhone }) {

@@ -110,25 +110,35 @@ function makeTail(parent, ctrl, r0, colorAt, material) {
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   add(parent, geo, material);
   const c = V();
+  const nrm = V();
+  // (las mismas cuentas que TubeGeometry, pero escritas sobre la geometría que ya hay: antes se creaba
+  // un tubo nuevo entero en cada fotograma solo para leerle las normales)
   function rebuild() {
     curve.needsUpdate = true;
-    const g = new THREE.TubeGeometry(curve, N, 1, R, false);
-    const n = g.attributes.normal.array;
+    const frames = curve.computeFrenetFrames(N, false);
     const pos = geo.attributes.position.array;
+    const nor = geo.attributes.normal.array;
     for (let i = 0; i <= N; i++) {
       curve.getPointAt(i / N, c);
       const r = rad(i / N);
+      const fn = frames.normals[i];
+      const fb = frames.binormals[i];
       for (let j = 0; j <= R; j++) {
+        const v = (j / R) * Math.PI * 2;
+        const sin = Math.sin(v);
+        const cos = -Math.cos(v);
+        nrm.set(cos * fn.x + sin * fb.x, cos * fn.y + sin * fb.y, cos * fn.z + sin * fb.z).normalize();
         const k = (i * (R + 1) + j) * 3;
-        pos[k] = c.x + n[k] * r;
-        pos[k + 1] = c.y + n[k + 1] * r;
-        pos[k + 2] = c.z + n[k + 2] * r;
+        nor[k] = nrm.x;
+        nor[k + 1] = nrm.y;
+        nor[k + 2] = nrm.z;
+        pos[k] = c.x + nrm.x * r;
+        pos[k + 1] = c.y + nrm.y * r;
+        pos[k + 2] = c.z + nrm.z * r;
       }
     }
-    geo.attributes.normal.array.set(n);
     geo.attributes.position.needsUpdate = true;
     geo.attributes.normal.needsUpdate = true;
-    g.dispose();
   }
   rebuild();
   geo.computeBoundingSphere();

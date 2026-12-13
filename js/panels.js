@@ -192,6 +192,8 @@ export function createPanels(cv) {
       panel.querySelector('.pw-x').focus({ preventScroll: true });
     },
     close() {
+      // el foco no se queda dentro de lo que se esconde (el navegador avisa y un lector de pantalla se pierde)
+      if (panel.contains(document.activeElement)) document.activeElement.blur();
       panel.classList.remove('on');
       panel.setAttribute('aria-hidden', 'true');
       cleanup?.();

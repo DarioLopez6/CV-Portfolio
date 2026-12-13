@@ -151,6 +151,7 @@ export function createMonitor(cv, { onAction, onAsk }) {
       full.setAttribute('aria-hidden', 'false');
     },
     closeFull() {
+      if (full.contains(document.activeElement)) document.activeElement.blur();
       full.classList.remove('on');
       full.setAttribute('aria-hidden', 'true');
     },

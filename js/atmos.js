@@ -266,13 +266,9 @@ export function createAtmos(scene, { lampSpot, quality = 1 }) {
     uMoonCol: { value: new THREE.Color() },
     uLampCol: { value: new THREE.Color() },
   };
-  // lee la profundidad del búfer en el que se acaba de pintar la escena (cambia de un fotograma a otro)
-  function makePass(scenePass, camera) {
-    const render = scenePass.render.bind(scenePass);
-    scenePass.render = (renderer, writeBuffer, readBuffer, ...rest) => {
-      volU.tDepth.value = readBuffer.depthTexture;
-      render(renderer, writeBuffer, readBuffer, ...rest);
-    };
+  // lee la profundidad de la escena (la textura de profundidad del búfer donde se pinta, en pipeline.js)
+  function makePass(camera, depthTexture) {
+    volU.tDepth.value = depthTexture;
     volU.uInvProj.value = camera.projectionMatrixInverse;
     volU.uCamWorld.value = camera.matrixWorld;
     pass = new VolumePass(new THREE.ShaderMaterial({ uniforms: volU, vertexShader: VOLUME_VERT, fragmentShader: HAZE_FRAG, depthTest: false, depthWrite: false }));

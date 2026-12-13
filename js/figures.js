@@ -26,6 +26,8 @@ const WATER = T + 0.0042;
 const WATER_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), -WATER);
 // Lo que main le presta a las figuras: la pantalla del monitor, para que Claude la cruce corriendo
 export const hooks = { screenRun: null };
+// cambia cada vez que se mueven (o aparecen) los píxeles en los que se convierten las figuras: dan sombra
+export const pixelsState = () => (fx.pixels ? fx.pixels.instanceMatrix.version * 4096 + fx.pixels.count : 0);
 
 // Peana de coleccionista: disco negro lacado, una tapa esmaltada del color de la figura (oscurecido),
 // un aro de luz de su color abajo (siempre encendido y suave; se aviva cuando esa figura trabaja) y

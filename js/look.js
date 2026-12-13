@@ -8,6 +8,7 @@
 //  · Profundidad de campo: enfoca lo que miras y desenfoca el fondo (a media resolución).
 import * as THREE from 'three';
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 const qs = new URLSearchParams(location.search);
 export const LOOK = {
@@ -29,6 +30,107 @@ if (LOOK.on) {
 	}
 #endif
 `;
+}
+
+// ───────── 1b) rendimiento: una luz que no llega a un píxel no se calcula ─────────
+// three evalúa todas las luces en cada píxel aunque no le lleguen (su color queda en cero y suma cero):
+//  · las luces pequeñas del cuarto (la caja del PC, la tele, el neón, la guirnalda...) solo alcanzan
+//    unos palmos: fuera de su radio o de su cono no se calculan
+//  · una cara que da la espalda a una luz no recibe nada de ella: ni su sombra ni su brillo se calculan
+//    (la de la luna son 16 lecturas del mapa de sombras por píxel)
+// La imagen es la misma, bit a bit; solo se ahorra trabajo.
+{
+  const C = THREE.ShaderChunk;
+  const RE = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
+  // (los toon pintan algo de luz por detrás; la barniz cuenta con su propia normal)
+  const FACES = `
+#if defined( TOON )
+	#define LIGHT_FACES( d ) true
+#elif defined( USE_CLEARCOAT )
+	#define LIGHT_FACES( d ) ( dot( geometryNormal, d ) > 0.0 || dot( geometryClearcoatNormal, d ) > 0.0 )
+#else
+	#define LIGHT_FACES( d ) ( dot( geometryNormal, d ) > 0.0 )
+#endif
+`;
+  let src = C.lights_fragment_begin;
+  const wrap = (section, info, cond) => {
+    const a = src.indexOf(section);
+    const end = a < 0 ? -1 : src.indexOf('#pragma unroll_loop_end', a);
+    const i = a < 0 ? -1 : src.indexOf(info, a);
+    const r = a < 0 ? -1 : src.indexOf(RE, a);
+    if (a < 0 || end < 0 || i < 0 || r < i || r > end) return false;
+    src = `${src.slice(0, i + info.length)}\n\t\tif ( ${cond} ) {${src.slice(i + info.length, r + RE.length)}\n\t\t}${src.slice(r + RE.length)}`;
+    return true;
+  };
+  const near = 'directLight.visible && LIGHT_FACES( directLight.direction )';
+  const ok = [
+    wrap('#if ( NUM_POINT_LIGHTS > 0 ) && defined( RE_Direct )', 'getPointLightInfo( pointLight, geometryPosition, directLight );', near),
+    wrap('#if ( NUM_SPOT_LIGHTS > 0 ) && defined( RE_Direct )', 'getSpotLightInfo( spotLight, geometryPosition, directLight );', near),
+    wrap('#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )', 'getDirectionalLightInfo( directionalLight, directLight );', 'LIGHT_FACES( directLight.direction )'),
+  ];
+  const at = src.indexOf('IncidentLight directLight;');
+  if (ok.some(Boolean) && at >= 0) C.lights_fragment_begin = src.slice(0, at) + FACES + src.slice(at);
+}
+
+// ───────── 1c) carga: las luces sin sombra, en un bucle de verdad ─────────
+// three escribe el cálculo de cada luz tantas veces como luces hay: cada sombreador del cuarto llevaba
+// trece copias (8 luces pequeñas, 4 focos y la luna), y en un portátil el navegador tardaba casi un
+// segundo en compilar cada uno. Las que no dan sombra (todas menos la luna y el flexo) se recorren en
+// un bucle: el mismo cálculo y la misma imagen, en un programa varias veces más corto.
+{
+  const C = THREE.ShaderChunk;
+  const RE = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
+  const near = 'directLight.visible && LIGHT_FACES( directLight.direction )';
+  const S = '#pragma unroll_loop_start';
+  const E = '#pragma unroll_loop_end';
+  const loop = (from, count, item, list, info) => `for ( int i = ${from}; i < ${count}; i ++ ) {
+		${item} = ${list}[ i ];
+		${info}
+		if ( ${near} ) {
+			${RE}
+		}
+	}`;
+  let src = C.lights_fragment_begin;
+  const block = (section) => {
+    const a = src.indexOf(section);
+    const s0 = a < 0 ? -1 : src.indexOf(S, a);
+    const e0 = s0 < 0 ? -1 : src.indexOf(E, s0);
+    return a < 0 || s0 < 0 || e0 < 0 || !src.includes(near) ? null : [s0, e0 + E.length];
+  };
+  // luces pequeñas: si ninguna tiene sombra, todas en el bucle
+  const pt = block('#if ( NUM_POINT_LIGHTS > 0 ) && defined( RE_Direct )');
+  if (pt) {
+    const [a, b] = pt;
+    src = `${src.slice(0, a)}#if defined( USE_SHADOWMAP ) && NUM_POINT_LIGHT_SHADOWS > 0
+	${src.slice(a, b)}
+	#else
+	${loop(0, 'NUM_POINT_LIGHTS', 'pointLight', 'pointLights', 'getPointLightInfo( pointLight, geometryPosition, directLight );')}
+	#endif${src.slice(b)}`;
+  }
+  // focos: three pone primero los que tienen sombra o imagen; esos se quedan como estaban y el resto
+  // va al bucle
+  const sp = block('#if ( NUM_SPOT_LIGHTS > 0 ) && defined( RE_Direct )');
+  const head = 'for ( int i = 0; i < NUM_SPOT_LIGHTS; i ++ ) {';
+  if (sp && src.slice(sp[0], sp[1]).includes(head)) {
+    const [a, b] = sp;
+    src = `${src.slice(0, a)}${src.slice(a, b).replace(head, 'for ( int i = 0; i < NUM_SPOT_LIGHT_COORDS; i ++ ) {')}
+	${loop('NUM_SPOT_LIGHT_COORDS', 'NUM_SPOT_LIGHTS', 'spotLight', 'spotLights', 'getSpotLightInfo( spotLight, geometryPosition, directLight );')}${src.slice(b)}`;
+  }
+  C.lights_fragment_begin = src;
+}
+
+// ───────── 1d) carga: la clave de cada programa, sin rehacerla ─────────
+// three distingue los materiales retocados por el texto de su función onBeforeCompile, y lo saca de
+// nuevo (copiando el código fuente) cada vez que mira si un material necesita otro programa: más de
+// un cuarto de segundo de la carga. El texto de una función no cambia: se guarda la primera vez.
+{
+  const keys = new WeakMap();
+  THREE.Material.prototype.customProgramCacheKey = function () {
+    const f = this.onBeforeCompile;
+    let k = keys.get(f);
+    if (k === undefined) keys.set(f, (k = f.toString()));
+    return k;
+  };
 }
 
 // ───────── 2) luces: menos ambiente, más contraste ─────────
@@ -62,8 +164,22 @@ export function applyLights(scene) {
 }
 
 // ───────── 3) reflejos del propio cuarto ─────────
+// (los dos ambientes, el provisional y el del cuarto, del mismo tamaño: el tamaño entra en el
+// sombreador, y si cambiara habría que volver a compilarlos todos)
+const ENV_SIZE = 128;
+export function neutralEnvironment(renderer, pmrem) {
+  const room = new RoomEnvironment();
+  const rt = new THREE.WebGLCubeRenderTarget(ENV_SIZE, { type: THREE.HalfFloatType });
+  const cam = new THREE.CubeCamera(0.1, 100, rt);
+  room.add(cam);
+  cam.update(renderer, room);
+  const env = pmrem.fromCubemap(rt.texture).texture;
+  rt.dispose();
+  room.dispose();
+  return env;
+}
 export function roomEnvironment(renderer, scene, pmrem, at) {
-  const rt = new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType });
+  const rt = new THREE.WebGLCubeRenderTarget(ENV_SIZE, { type: THREE.HalfFloatType });
   const cam = new THREE.CubeCamera(0.05, 30, rt);
   cam.position.copy(at);
   scene.add(cam);
@@ -190,6 +306,26 @@ export function createDof(atmos) {
 // Siempre: la luz del haz (atmos), viñeta y grano. Con el look: desenfoque, contorno y etalonaje.
 const NO_TEX = new THREE.DataTexture(new Uint8Array(4), 1, 1);
 NO_TEX.needsUpdate = true;
+// El pase de salida elige sus defines (tono, sRGB) la primera vez que se pinta; se le adelantan, igual
+// que lo haría él, para poder compilarlo durante la carga junto con todo lo demás.
+const TONE_DEFINE = {
+  [THREE.LinearToneMapping]: 'LINEAR_TONE_MAPPING',
+  [THREE.ReinhardToneMapping]: 'REINHARD_TONE_MAPPING',
+  [THREE.CineonToneMapping]: 'CINEON_TONE_MAPPING',
+  [THREE.ACESFilmicToneMapping]: 'ACES_FILMIC_TONE_MAPPING',
+  [THREE.AgXToneMapping]: 'AGX_TONE_MAPPING',
+  [THREE.NeutralToneMapping]: 'NEUTRAL_TONE_MAPPING',
+};
+export function primeOutput(output, renderer) {
+  if (output._outputColorSpace === renderer.outputColorSpace && output._toneMapping === renderer.toneMapping) return;
+  output._outputColorSpace = renderer.outputColorSpace;
+  output._toneMapping = renderer.toneMapping;
+  const defines = {};
+  if (THREE.ColorManagement.getTransfer(renderer.outputColorSpace) === THREE.SRGBTransfer) defines.SRGB_TRANSFER = '';
+  if (TONE_DEFINE[renderer.toneMapping]) defines[TONE_DEFINE[renderer.toneMapping]] = '';
+  output.material.defines = defines;
+  output.material.needsUpdate = true;
+}
 export function patchOutput(output, { atmos, dof }) {
   const frag = output.material.fragmentShader;
   const a = 'gl_FragColor = texture2D( tDiffuse, vUv );';

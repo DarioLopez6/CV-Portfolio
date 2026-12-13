@@ -170,6 +170,10 @@ body.music-vis .os-full { padding-bottom: calc(3vh + 112px); }
 .loader a { color: var(--cyan); }
 .loader .ld-photo { display: block; width: 96px; height: 96px; margin: 0 auto 14px; object-fit: cover; border: 2px solid var(--cyan); box-shadow: 4px 4px 0 #000; }
 .loader span { animation: dots 1.2s steps(4) infinite; display: inline-block; width: 2ch; overflow: hidden; vertical-align: bottom; }
+/* la barra de carga: bloques como los de una BIOS, avanza según se preparan los gráficos */
+.loader .ld-bar { width: min(260px, 64vw); height: 14px; margin: 16px auto 6px; padding: 2px; box-sizing: border-box; border: 2px solid var(--cyan); background: #0d1024; box-shadow: 3px 3px 0 #000; }
+.loader .ld-bar i { display: block; width: 0; height: 100%; background: repeating-linear-gradient(90deg, var(--cyan) 0 7px, transparent 7px 9px); transition: width .3s ease-out; }
+.loader .ld-pct { display: block; font: 12px var(--f-mono); color: var(--dim); letter-spacing: .04em; }
 @keyframes dots { from { width: 0; } to { width: 3ch; } }
 .noscript { position: fixed; inset: 0; display: grid; place-items: center; margin: 0; }
 

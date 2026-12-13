@@ -835,6 +835,8 @@ export function buildDesk(scene, cv, items) {
       const want = lamp.target * (lamp.flicker > 0 ? (Math.sin(lamp.flicker * 95) > -0.2 ? 1 : 0.12) : 1);
       if (Math.abs(want - lamp.level) > 1e-3) {
         lamp.level += (want - lamp.level) * (1 - Math.exp(-dt * 32));
+        // al llegar se queda justo en su valor: apagado es 0 de verdad (y la luz deja de calcularse)
+        if (Math.abs(want - lamp.level) <= 1e-3) lamp.level = want;
         lampLight.intensity = LAMP * (lampLight.userData.k ?? 1) * lamp.level;
         bulbMat.color.lerpColors(bulbOff, bulbOn, lamp.level);
         innerMat.color.lerpColors(innerOff, innerOn, lamp.level);

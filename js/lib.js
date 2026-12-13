@@ -31,6 +31,8 @@ export function tween(seconds, onUpdate, ease = Ease.inOut) {
   });
 }
 export const wait = (s) => tween(s, () => {}, Ease.linear);
+// ¿hay algo animándose ahora mismo? (el bucle no se pone en modo descanso mientras tanto)
+export const tweensActive = () => tweens.size > 0;
 export function updateTweens(dt) {
   for (const tw of Array.from(tweens)) {
     tw.t += dt;

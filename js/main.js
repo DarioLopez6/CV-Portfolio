@@ -1,18 +1,17 @@
 // Arranque: renderer, escena, monitor HTML en 3D, cámara "en la silla", ratón/teclado,
 // el chat de preguntas y las figuras que van a por las respuestas.
 import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { createPipeline } from './pipeline.js';
+import { createMerger, HIDDEN_LAYER } from './merge.js';
 
 import { CV } from './data.js';
-import { tween, updateTweens, wait, Ease, setAniso, motion, gaze } from './lib.js';
+import { tween, updateTweens, tweensActive, wait, Ease, setAniso, motion, gaze } from './lib.js';
 import { buildRoom } from './room.js';
 import { buildDesk, SCREEN } from './desk.js';
-import { buildFigures, idleFigures, hop, fetchAnswer, FIGURES, FIG_ORDER, hooks as figHooks } from './figures.js';
+import { buildFigures, idleFigures, hop, fetchAnswer, FIGURES, FIG_ORDER, hooks as figHooks, pixelsState } from './figures.js';
 import { buildShowcase, buildBedWall, buildStudyWall } from './walls.js';
 import { createMonitor, questionBank, VISITORS, OS_W, OS_H } from './monitor.js';
 import { createPanels } from './panels.js';
@@ -20,7 +19,7 @@ import { createSparkles } from './sparkles.js';
 import { createHalos } from './halos.js';
 import { ICONS } from './icons.js';
 import { createAtmos } from './atmos.js';
-import { LOOK, applyLights, roomEnvironment, createDof, patchOutput } from './look.js';
+import { LOOK, applyLights, neutralEnvironment, roomEnvironment, createDof, patchOutput, primeOutput } from './look.js';
 import { createMusic } from './music.js';
 
 const $ = (s) => document.querySelector(s);
@@ -100,12 +99,47 @@ renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true;
 renderer.localClippingEnabled = true; // la ballena se mete en la mesa como si fuera agua
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// Lo opaco se pinta de delante hacia atrás. three lo agrupa por material, y así las paredes y el suelo
+// (que se crearon los primeros) se pintaban enteros antes que todo lo que tienen delante, y luego otra
+// vez encima: ahora lo que queda tapado ni se calcula. Misma imagen, ~40 % menos de GPU en la escena.
+renderer.setOpaqueSort((a, b) => a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || a.z - b.z || a.id - b.id);
 setAniso(Math.min(8, renderer.capabilities.getMaxAnisotropy()));
+
+// ───────── la pantalla de carga: una barra que avanza de verdad (y deja pintar entre paso y paso) ─────────
+const ldBar = loader.querySelector('.ld-bar');
+const ldPct = loader.querySelector('.ld-pct');
+let ldShown = 0;
+function setProgress(f) {
+  const v = Math.max(ldShown, Math.min(1, f));
+  if (v === ldShown && v > 0) return;
+  ldShown = v;
+  const pct = Math.round(v * 100);
+  if (ldBar) {
+    ldBar.firstElementChild.style.width = `${(v * 100).toFixed(1)}%`;
+    ldBar.setAttribute('aria-valuenow', String(pct));
+  }
+  if (ldPct) ldPct.textContent = `${pct}%`;
+}
+// cede el hilo hasta el siguiente fotograma (o 50 ms, por si la pestaña está escondida y no los hay)
+const breathe = () => new Promise((ok) => {
+  let done = false;
+  const go = () => {
+    if (done) return;
+    done = true;
+    ok();
+  };
+  requestAnimationFrame(go);
+  setTimeout(go, 50);
+});
+setProgress(0.04);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#0b0c18');
 const pmrem = new THREE.PMREMGenerator(renderer);
-scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+// Con el look, el ambiente provisional (una habitación neutra) ya tiene el tamaño del definitivo (el
+// propio cuarto): así los sombreadores que se compilan con él siguen valiendo y no hay una segunda
+// tanda de compilación al cambiarlo.
+scene.environment = LOOK.on ? neutralEnvironment(renderer, pmrem) : pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environmentIntensity = 0.12;
 const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.02, 40);
 let fovBase = 50;
@@ -114,8 +148,14 @@ let timeScale = 1;
 // ───────── la habitación ─────────
 const items = [];
 const ticks = [];
+await breathe();
+performance.mark('cuarto:inicio', { detail: renderer.info.programs?.length });
 const room = buildRoom(scene);
+setProgress(0.08);
+await breathe();
 const desk = buildDesk(scene, CV, items);
+setProgress(0.13);
+await breathe();
 // el interruptor de la mesa: en OFF las IAs contestan sin salir del soporte. Se recuerda entre visitas
 // y, si el sistema pide menos movimiento, empieza apagado
 const IAS_KEY = 'restory-ias';
@@ -128,19 +168,190 @@ try {
 }
 desk.setIaSwitch(iasOn, true);
 const figs = buildFigures(scene, items);
+setProgress(0.17);
+await breathe();
 buildShowcase(scene, CV, items, ticks);
+setProgress(0.21);
+await breathe();
 buildBedWall(scene, CV, items, ticks);
+setProgress(0.26);
+await breathe();
 buildStudyWall(scene, CV, items, ticks);
 // el haz de luna por la ventana, el cono del flexo y el polvo que flota en los dos
 const atmos = createAtmos(scene, { lampSpot: desk.lampSpot, quality: isPhone() ? 0.6 : 1 });
+setProgress(0.3);
+await breathe();
+
+// ───────── compilar antes de pintar ─────────
+// Todos los sombreadores del cuarto se compilan a la vez (en paralelo, sin bloquear la página) antes de
+// pintar nada: pintando sin más, el navegador los compila uno a uno y la primera visita tardaba casi
+// medio minuto en un portátil. La barra avanza según van estando listos y, mientras, se van subiendo
+// las texturas a la tarjeta (más de un segundo que antes se iba en la primera foto del cuarto).
+// Para que sirvan, cada programa tiene que salir idéntico al que pedirá three al pintar:
+//  · se compilan contra un búfer como el de la escena (sin tono ni sRGB, que cambian el programa);
+//  · las sombras se pintan con materiales internos de three (la profundidad vista desde cada luz): se
+//    crean sus equivalentes, con las mismas opciones y sin niebla (three las pinta sin escena);
+//  · al compilar, three no mira cuántos planos de corte tiene cada material, sino los del último objeto
+//    que pintó: se dejan puestos pintando una pieza invisible con los que toquen (ninguno casi siempre;
+//    uno la ballena, que se mete en la mesa como en el agua). Sin esto, sus tres programas se
+//    compilaban al final, uno detrás de otro y parando la página (más de 2 s en un portátil).
+const flipSide = { [THREE.FrontSide]: THREE.BackSide, [THREE.BackSide]: THREE.FrontSide, [THREE.DoubleSide]: THREE.DoubleSide };
+const depthBase = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+const clipStage = new THREE.Scene();
+const clipPiece = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(9), 3)));
+clipPiece.frustumCulled = false;
+clipStage.add(clipPiece);
+const clipMats = new Map();
+// con qué planos de corte se pinta un material ('0': ninguno); en las sombras, solo si los usa en ellas
+function clipKey(m, shadow) {
+  const n = m.clippingPlanes?.length ?? 0;
+  if (!n || (shadow && !m.clipShadows)) return '0';
+  return `${n}${m.clipIntersection ? 'i' : ''}`;
+}
+function setClipping(key) {
+  if (!clipMats.has(key)) {
+    const n = parseInt(key, 10);
+    clipMats.set(key, new THREE.ShaderMaterial({
+      vertexShader: 'void main() { gl_Position = vec4( 0.0 ); }',
+      fragmentShader: 'void main() { gl_FragColor = vec4( 0.0 ); }',
+      clippingPlanes: n ? Array.from({ length: n }, () => new THREE.Plane()) : null,
+      clipIntersection: key.endsWith('i'),
+      colorWrite: false,
+      depthWrite: false,
+      depthTest: false,
+    }));
+  }
+  clipPiece.material = clipMats.get(key);
+  renderer.render(clipStage, camera);
+}
+// texturas que aún no están en la tarjeta (las que ya se pueden subir)
+function pendingTextures(root) {
+  const out = new Set();
+  const take = (t) => {
+    if (!t?.isTexture || out.has(t) || t.version === 0 || t.isRenderTargetTexture || t.isVideoTexture || t.isDepthTexture) return;
+    if (t.image?.complete === false) return;
+    out.add(t);
+  };
+  root.traverse((o) => {
+    for (const m of [].concat(o.material ?? [])) {
+      if (!m) continue;
+      for (const k in m) take(m[k]);
+      if (m.uniforms) for (const k in m.uniforms) take(m.uniforms[k]?.value);
+    }
+  });
+  return [...out];
+}
+const texels = (t) => (t.image?.width ?? 0) * (t.image?.height ?? 0) * (t.generateMipmaps ? 1.34 : 1);
+
+async function compileAll(root, cam, from, to, { shadows = false } = {}) {
+  const tmp = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+  const before = new Set(renderer.info.programs);
+  // lo que va aparte: piezas con planos de corte (una copia que comparte geometría y material) y
+  // las de profundidad de las sombras, una por cada combinación de opciones
+  const stages = new Map();
+  const stage = (key, depth) => {
+    const k = `${depth ? 'sombra' : 'pieza'}:${key}`;
+    if (!stages.has(k)) stages.set(k, { key, depth, scene: new THREE.Scene() });
+    return stages.get(k).scene;
+  };
+  const hidden = [];
+  const seenDepth = new Set();
+  root.traverse((o) => {
+    const mats = [].concat(o.material ?? []).filter(Boolean);
+    if (!mats.length) return;
+    const key = clipKey(mats[0], false);
+    if (key !== '0' && o.isMesh && !o.isInstancedMesh && !o.isSkinnedMesh && !o.isBatchedMesh) {
+      const p = new THREE.Mesh(o.geometry, o.material);
+      p.receiveShadow = o.receiveShadow;
+      stage(key, false).add(p);
+      hidden.push([o, o.material]);
+    }
+    if (!shadows || !o.isMesh || !o.castShadow || o.customDepthMaterial) return;
+    for (const m of mats) {
+      // lo mismo que copia three de cada material al suyo de profundidad
+      const side = m.shadowSide ?? flipSide[m.side];
+      const ck = clipKey(m, true);
+      const id = [ck, o.isInstancedMesh, !!o.instanceColor, o.receiveShadow, side, m.map?.channel, !!m.alphaMap, m.alphaTest > 0, !!m.displacementMap, m.wireframe, Object.keys(o.geometry.attributes).sort().join()].join('|');
+      if (seenDepth.has(id)) continue;
+      seenDepth.add(id);
+      const v = depthBase.clone();
+      Object.assign(v, { side, map: m.map, alphaMap: m.alphaMap, alphaTest: m.alphaTest, clipShadows: m.clipShadows, clippingPlanes: m.clippingPlanes, clipIntersection: m.clipIntersection, displacementMap: m.displacementMap, displacementScale: m.displacementScale, displacementBias: m.displacementBias, wireframe: m.wireframe });
+      const p = o.isInstancedMesh ? new THREE.InstancedMesh(o.geometry, v, 1) : new THREE.Mesh(o.geometry, v);
+      if (o.isInstancedMesh) p.instanceColor = o.instanceColor;
+      p.receiveShadow = o.receiveShadow;
+      stage(ck, true).add(p);
+    }
+  });
+  let timer = 0;
+  try {
+    renderer.setRenderTarget(tmp);
+    const jobs = [];
+    const fog = root.fog ?? null;
+    // las piezas invisibles se compilan antes que nada: si no, esperarían su turno detrás de todo lo
+    // demás (con la página parada)
+    for (const key of new Set(['0', ...[...stages.values()].map((st) => st.key)])) setClipping(key);
+    setClipping('0');
+    for (const [o] of hidden) o.material = null;
+    try {
+      jobs.push(renderer.compileAsync(root, cam));
+    } finally {
+      for (const [o, m] of hidden) o.material = m;
+    }
+    for (const { key, depth, scene: s } of [...stages.values()].sort((a, b) => (a.key > b.key) - (a.key < b.key))) {
+      setClipping(key);
+      if (depth) root.fog = null;
+      try {
+        jobs.push(renderer.compileAsync(s, cam, root));
+      } finally {
+        root.fog = fog;
+      }
+    }
+    setClipping('0');
+    renderer.setRenderTarget(null);
+    const uploads = pendingTextures(root);
+    const fresh = renderer.info.programs.filter((p) => !before.has(p));
+    const poll = () => {
+      // las texturas, a puñados: todas de golpe pararían la página más de un segundo
+      for (let budget = 2.5e6; uploads.length && budget > 0; ) {
+        const t = uploads.pop();
+        budget -= texels(t);
+        renderer.initTexture(t);
+      }
+      const ready = fresh.filter((p) => p.isReady()).length;
+      setProgress(from + (to - from) * (fresh.length ? ready / fresh.length : 1));
+      timer = setTimeout(poll, 60);
+    };
+    poll();
+    await Promise.all(jobs);
+    clearTimeout(timer);
+    for (const t of uploads) renderer.initTexture(t);
+  } catch (e) {
+    console.warn('compileAsync', e);
+  } finally {
+    clearTimeout(timer);
+    renderer.setRenderTarget(null);
+    tmp.dispose();
+    setProgress(to);
+  }
+}
+
 // el look de tráiler: luces con más contraste, niebla de noche y reflejos del propio cuarto
 if (LOOK.on) {
   applyLights(scene);
   scene.fog = new THREE.Fog('#0b0f1c', 2.5, 18);
-  scene.updateMatrixWorld(true);
+}
+scene.updateMatrixWorld(true);
+performance.mark('cuarto:construido', { detail: renderer.info.programs?.length });
+await compileAll(scene, camera, 0.3, 0.78, { shadows: true });
+performance.mark('cuarto:compilado', { detail: renderer.info.programs?.length });
+if (LOOK.on) {
+  // (el cuarto se fotografía tal y como está al construirlo: con la luz del techo aún apagada)
   scene.environment = roomEnvironment(renderer, scene, pmrem, new THREE.Vector3(0, 1.25, 0.1));
   scene.environmentIntensity = 0.9;
 }
+performance.mark('cuarto:entorno', { detail: renderer.info.programs?.length });
+setProgress(0.82);
+await breathe();
 
 // ───────── monitor: HTML real proyectado sobre la pantalla ─────────
 // En vez de CSS3DRenderer (Chrome no deja pinchar dentro de su capa 3D), se proyectan las cuatro
@@ -200,48 +411,26 @@ function placeScreen(visible) {
 }
 
 // ───────── postprocesado ─────────
-// (con su profundidad en una textura: la usa el volumen de luz para saber dónde se para cada rayo)
-const rt = new THREE.WebGLRenderTarget(1, 1, { samples: 4, type: THREE.HalfFloatType, depthTexture: isPhone() ? null : new THREE.DepthTexture(1, 1) });
-const composer = new EffectComposer(renderer, rt);
-// el segundo búfer es un clon del primero y su textura de profundidad compartiría la misma imagen en
-// la GPU: el AO, al pintar en él, la dejaba vacía y el desenfoque y el haz creían que todo estaba
-// lejísimos. Cada búfer con la suya.
-if (rt.depthTexture) composer.renderTarget2.depthTexture = new THREE.DepthTexture(1, 1);
-const scenePass = new RenderPass(scene, camera);
-composer.addPass(scenePass);
-let gtao = null;
-if (!isPhone()) {
-  gtao = new GTAOPass(scene, camera, window.innerWidth, window.innerHeight);
-  gtao.output = GTAOPass.OUTPUT.Default;
-  gtao.blendIntensity = LOOK.on ? 1.0 : 0.85;
-  gtao.updateGtaoMaterial({ radius: LOOK.on ? 0.28 : 0.18, distanceExponent: 1.5, thickness: 1, scale: 1, samples: 10, distanceFallOff: 1, screenSpaceRadius: false });
-  gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 8 });
-  composer.addPass(gtao);
-  composer.addPass(atmos.makePass(scenePass, camera));
-}
-// Lo translúcido que solo suma luz (halos, haces, brillos) no tapa nada: ni en el AO ni en el contorno
-const isGhost = (o) => {
-  const m = Array.isArray(o.material) ? o.material[0] : o.material;
-  return !!m && (m.blending === THREE.AdditiveBlending || (m.transparent && !m.depthWrite));
-};
-if (gtao) {
-  const base = gtao.overrideVisibility.bind(gtao);
-  gtao.overrideVisibility = () => {
-    base();
-    scene.traverse((o) => {
-      if (o.visible && o.isMesh && isGhost(o)) o.visible = false;
-    });
-  };
-}
+// (la cadena está en pipeline.js: la escena se pinta una sola vez, con su profundidad en una textura,
+// y la oclusión, el haz de luz, el brillo y el desenfoque salen de esa imagen)
 const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), LOOK.on ? 0.5 : 0.48, LOOK.on ? 0.6 : 0.42, LOOK.on ? 0.84 : 0.9);
-composer.addPass(bloom);
 // profundidad de campo (con el look; en el móvil no, que no tiene la profundidad en una textura)
 const dof = isPhone() ? null : createDof(atmos);
-if (dof) composer.addPass(dof.pass);
 // salida: tono, la luz del haz, viñeta y grano (y con el look, desenfoque y etalonaje)
 const output = new OutputPass();
 patchOutput(output, { atmos, dof });
-composer.addPass(output);
+const pipe = createPipeline(renderer, scene, camera, {
+  ao: !isPhone(),
+  depth: !isPhone(),
+  atmos: isPhone() ? null : atmos,
+  bloom,
+  dof,
+  output,
+  aoIntensity: LOOK.on ? 1.0 : 0.85,
+  aoParams: { radius: LOOK.on ? 0.28 : 0.18, distanceExponent: 1.5, thickness: 1, scale: 1, samples: 10, distanceFallOff: 1, screenSpaceRadius: false },
+  pdParams: { lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 8 },
+});
+const gtao = pipe.gtao;
 
 // ───────── cámara: sentado en la silla, girando entre 4 vistas ─────────
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -862,6 +1051,8 @@ const hideHint = () => $('#hint').classList.add('off');
 
 // ───────── ratón y teclado ─────────
 const raycaster = new THREE.Raycaster();
+// (las piezas fusionadas siguen ahí, en una capa que no se pinta: el ratón las mira a ellas)
+raycaster.layers.enable(HIDDEN_LAYER);
 // por defecto three.js da por tocada una línea (bigotes, aristas) o un punto a 1 m de distancia:
 // así los cubos de Rubik se comían media pared. Aquí solo cuenta tocarlos de verdad
 raycaster.params.Line.threshold = 0.002;
@@ -954,20 +1145,10 @@ function resize() {
   camera.fov = fovBase;
   camera.updateProjectionMatrix();
   renderer.setSize(w, h, false);
-  composer.setPixelRatio(renderer.getPixelRatio());
-  composer.setSize(w, h);
-  // three no vuelve a reservar una textura de profundidad que ya subió con otro tamaño: se le pone
-  // el nuevo antes de que nadie la use, o el búfer se queda con piezas de tamaños distintos
-  for (const t of [composer.renderTarget1, composer.renderTarget2]) {
-    if (!t.depthTexture) continue;
-    t.depthTexture.image.width = t.width;
-    t.depthTexture.image.height = t.height;
-  }
+  const px = renderer.getDrawingBufferSize(new THREE.Vector2());
+  pipe.setSize(px.x, px.y);
   if (output.uniforms.uAspect) output.uniforms.uAspect.value = (w / h) * 0.75;
-  if (output.uniforms.uTexel) {
-    const px = renderer.getDrawingBufferSize(new THREE.Vector2());
-    output.uniforms.uTexel.value.set(1 / px.x, 1 / px.y);
-  }
+  if (output.uniforms.uTexel) output.uniforms.uTexel.value.set(1 / px.x, 1 / px.y);
   screenStyle = '';
   if (state === 'explore') {
     setBase(VIEWS[view].pose());
@@ -979,46 +1160,164 @@ function resize() {
 window.addEventListener('resize', resize);
 resize();
 
-// ───────── sombras: solo se recalculan cuando algo se mueve ─────────
+// ───────── sombras: solo se recalculan cuando algo se mueve, y cada luz por su cuenta ─────────
+// (el flexo apagado no proyecta nada: su mapa no se vuelve a pintar hasta que se enciende)
 renderer.shadowMap.autoUpdate = false;
-renderer.shadowMap.needsUpdate = true;
+const shadowLights = [];
+scene.traverse((o) => {
+  if (!o.isLight || !o.castShadow) return;
+  o.shadow.autoUpdate = false;
+  shadowLights.push(o);
+});
+function refreshShadows(all = true) {
+  let any = false;
+  for (const l of shadowLights) {
+    if (!all && l.intensity <= 0) continue;
+    l.shadow.needsUpdate = true;
+    any = true;
+  }
+  if (any) renderer.shadowMap.needsUpdate = true;
+}
+refreshShadows();
 let shadowClock = 0;
+let lampLit = false;
+// Las sombras se rehacen cuando algo que da sombra se mueve de verdad: una figura que sale a contestar,
+// los píxeles en los que se convierte, un disquete que cae, el flexo... y cada medio segundo por lo que
+// se mueve poquito (los gatos, la ballena, los ventiladores). Antes bastaba con que una figura estuviera
+// ocupada para rehacerlas en cada fotograma, aunque estuviera quieta (corriendo dentro de la pantalla) o
+// el disquete llevara rato en la mesa: era lo más caro de cada fotograma.
+const lastPose = new Map();
+function poseChanged(o) {
+  const p = o.position;
+  const q = o.quaternion;
+  const k = o.scale;
+  const v = o.visible ? 1 : 0;
+  let s = lastPose.get(o);
+  if (s && s[0] === p.x && s[1] === p.y && s[2] === p.z && s[3] === q.x && s[4] === q.y && s[5] === q.z && s[6] === q.w && s[7] === k.x && s[8] === k.y && s[9] === k.z && s[10] === v) return false;
+  if (!s) lastPose.set(o, (s = new Float64Array(11)));
+  s.set([p.x, p.y, p.z, q.x, q.y, q.z, q.w, k.x, k.y, k.z, v]);
+  return true;
+}
+let lastPixels = -1;
+function castersMoved() {
+  let any = false;
+  const check = (o) => {
+    if (poseChanged(o)) any = true;
+  };
+  for (const f of Object.values(figs)) if (f.busy) f.root.traverse(check);
+  for (const d of drops) d.root.traverse(check);
+  const px = pixelsState();
+  if (px !== lastPixels) {
+    lastPixels = px;
+    any = true;
+  }
+  return any;
+}
+// Mientras algo se mueve, basta con rehacerlas unas 30 veces por segundo: una figura de unos centímetros
+// avanza décimas de milímetro entre una y otra (y si se para justo entre dos, la última postura también
+// se pinta).
+let shadowPending = false;
+let shadowAt = 0;
 function updateShadows(dt) {
   shadowClock += dt;
-  const busy = Object.values(figs).some((f) => f.busy) || drops.length > 0 || desk.takeDirty();
-  if (busy || shadowClock > 0.5) {
-    renderer.shadowMap.needsUpdate = true;
+  if (castersMoved()) shadowPending = true;
+  if (desk.takeDirty()) shadowPending = true;
+  const lit = desk.lampSpot.intensity > 0;
+  const turnedOn = lit && !lampLit;
+  lampLit = lit;
+  const now = performance.now();
+  if (turnedOn || shadowClock > 0.5 || (shadowPending && now - shadowAt >= 32)) {
+    refreshShadows(false);
     shadowClock = 0;
+    shadowAt = now;
+    shadowPending = false;
   }
 }
 
-// ───────── calidad adaptable: si el equipo va justo, se quitan primero los efectos más caros ─────────
-const quality = { level: 0, frames: 0, start: 0, done: false, after: performance.now() + 1500 };
-const degrade = [
-  () => gtao && (gtao.enabled = false),
-  () => { renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1)); resize(); },
-  () => { renderer.setPixelRatio(0.8); resize(); },
-];
-function adaptQuality() {
-  if (quality.done || document.hidden || state === 'moving') {
-    quality.frames = 0;
-    quality.start = 0;
+// ───────── calidad adaptable ─────────
+// Con el cuarto ya a la vista se mide a cuántos fps va (sin el descanso de 30 fps). Si no llega, se baja
+// de escalón empezando por lo que menos se nota: primero la resolución en pantallas de alta densidad
+// (por encima de 1 apenas se aprecia), luego el antialiasing de 4 a 2 muestras, luego la resolución por
+// debajo de 1 y, lo último, la oclusión ambiental. Una vez calibrada, solo vuelve a bajar si el equipo se
+// queda corto un buen rato mientras lo usas (un portátil que se calienta, una ventana más grande...).
+const DPR = Math.min(window.devicePixelRatio || 1, 1.75);
+const LADDER = (() => {
+  const ao = gtao ? 1 : 0;
+  const one = Math.min(DPR, 1);
+  const raw = [
+    { msaa: 4, ao, pr: DPR }, // todo
+    { msaa: 4, ao, pr: Math.min(DPR, 1.5) },
+    { msaa: 4, ao, pr: Math.min(DPR, 1.25) },
+    { msaa: 4, ao, pr: one },
+    { msaa: 2, ao, pr: one },
+    { msaa: 2, ao, pr: one * 0.85 },
+    { msaa: 2, ao, pr: one * 0.75 },
+    { msaa: 2, ao: 0, pr: one * 0.75 },
+    { msaa: 0, ao: 0, pr: one * 0.65 },
+  ];
+  const same = (a, b) => a.msaa === b.msaa && a.ao === b.ao && Math.abs(a.pr - b.pr) < 1e-3;
+  return raw.filter((q, i) => i === 0 || !same(q, raw[i - 1]));
+})();
+const quality = { level: 0, calibrated: false, locked: false, since: Infinity, t0: 0, prev: 0, dts: [], low: 0, fps: 0 };
+function applyQuality(level) {
+  const q = LADDER[level];
+  quality.level = level;
+  pipe.setMSAA(q.msaa);
+  pipe.setAO(q.ao > 0);
+  if (Math.abs(renderer.getPixelRatio() - q.pr) > 1e-3) {
+    renderer.setPixelRatio(q.pr);
+    resize();
+  }
+  document.body.dataset.quality = String(level);
+  // la siguiente medida empieza de cero, cuando el cambio ya se ha asentado
+  quality.t0 = 0;
+  quality.since = Math.max(quality.since === Infinity ? 0 : quality.since, performance.now() + 500);
+}
+function adaptQuality(now, resting) {
+  if (quality.locked || resting || document.hidden || state === 'moving' || now < quality.since) {
+    quality.t0 = 0;
     return;
   }
-  const now = performance.now();
-  if (now < quality.after) return;
-  if (!quality.start) {
-    quality.start = now;
-    quality.frames = 0;
+  if (!quality.t0) {
+    quality.t0 = quality.prev = now;
+    quality.dts.length = 0;
     return;
   }
-  quality.frames++;
-  if (now - quality.start < 1500) return;
-  const fps = (quality.frames * 1000) / (now - quality.start);
-  quality.start = 0;
-  if (fps < 42 && quality.level < degrade.length) degrade[quality.level++]();
-  else quality.done = true;
-  document.body.dataset.quality = quality.level;
+  quality.dts.push(now - quality.prev);
+  quality.prev = now;
+  if (now - quality.t0 < 1200) return;
+  // el ritmo de un fotograma típico (la mediana): un tirón suelto no decide nada
+  const dts = quality.dts.sort((a, b) => a - b);
+  const fps = 1000 / dts[dts.length >> 1];
+  quality.fps = fps;
+  quality.t0 = 0;
+  const last = LADDER.length - 1;
+  if (!quality.calibrated) {
+    if (fps >= 45 || quality.level >= last) quality.calibrated = true;
+    else applyQuality(Math.min(last, quality.level + (fps < 25 ? 2 : 1)));
+    return;
+  }
+  quality.low = fps < 30 ? quality.low + 1 : 0;
+  if (quality.low >= 3 && quality.level < last) {
+    quality.low = 0;
+    applyQuality(quality.level + 1);
+  }
+}
+
+// ───────── descanso: si no tocas nada, el cuarto sigue vivo pero a 30 fps (la mitad de trabajo) ─────────
+// En cuanto mueves el ratón, pulsas algo, la cámara viaja, una IA sale a contestar o juegas (vóley, osu!),
+// vuelve a ir a todo lo que dé la pantalla. Con el perfil a pantalla completa el cuarto casi no se ve
+// detrás: ahí basta con 20 fps.
+let lastInput = performance.now();
+const poke = () => (lastInput = performance.now());
+for (const ev of ['pointermove', 'pointerdown', 'wheel', 'keydown', 'touchstart']) window.addEventListener(ev, poke, { capture: true, passive: true });
+function restGap(now) {
+  if (monitor.fullOpen) return 1000 / 20;
+  if (!quality.calibrated) return 0;
+  if (now - lastInput < 2500 || state === 'moving' || drag) return 0;
+  if (state === 'focus' && (opened?.aim || opened?.press || opened?.tap)) return 0;
+  if (tweensActive() || Object.values(figs).some((f) => f.busy || f.acting)) return 0;
+  return 1000 / 30;
 }
 
 // ───────── bucle ─────────
@@ -1031,7 +1330,15 @@ let monitorBlur = '';
 const prevAim = V(0, 0, 0);
 const aimNdc = V(0, 0, 0);
 let hasPrevAim = false;
-renderer.setAnimationLoop(() => {
+// qué hay bajo el ratón: solo se vuelve a mirar si se ha movido el ratón o la cámara (o cada poco, por
+// si se mueve lo de debajo); comprobar cada fotograma todos los triángulos del cuarto salía caro
+const under = { x: NaN, y: NaN, t: 0, it: null, cam: new THREE.Matrix4() };
+let lastFrame = 0;
+function frame() {
+  const now = performance.now();
+  const gap = restGap(now);
+  if (gap && now - lastFrame < gap - 4) return; // descanso: este refresco de pantalla se lo salta
+  lastFrame = now;
   const dt = Math.min(clock.getDelta(), 0.1) * timeScale;
   t += dt;
   updateTweens(dt);
@@ -1081,9 +1388,16 @@ renderer.setAnimationLoop(() => {
   // hover
   let it = null;
   if (pointer.inside && !drag && (state === 'explore' || state === 'zoom') && !panels.isOpen) {
-    ndc.set(pointer.nx, pointer.ny);
-    it = pick();
-  }
+    if (pointer.x !== under.x || pointer.y !== under.y || now - under.t > 200 || !under.cam.equals(camera.matrixWorld)) {
+      ndc.set(pointer.nx, pointer.ny);
+      under.it = pick();
+      under.x = pointer.x;
+      under.y = pointer.y;
+      under.t = now;
+      under.cam.copy(camera.matrixWorld);
+    }
+    it = under.it;
+  } else under.t = 0;
   if (it !== hovered) {
     hovered = it;
     document.body.classList.toggle('hovering', !!it);
@@ -1143,52 +1457,76 @@ renderer.setAnimationLoop(() => {
     hasPrevAim = true;
   }
 
+  merger.update();
   updateShadows(dt);
-  adaptQuality();
-  composer.render(dt);
+  adaptQuality(now, gap > 0);
+  pipe.render(dt);
   placeScreen(screenVisible);
-});
-
-// Antes de quitar la pantalla de carga se compilan todos los sombreadores en paralelo (en
-// Windows, la primera visita compila decenas de programas y uno a uno tardaría muchísimo) y se
-// dibuja una vez cada vista: así se suben las texturas ahora y el primer giro no da tirones.
-// (se compilan contra un destino como el de la escena —sin tono ni sRGB—, que cambia el programa;
-// uno aparte y desechable: activar antes de tiempo el de la escena le deja la profundidad vacía)
-{
-  const tmp = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
-  try {
-    renderer.setRenderTarget(tmp);
-    await renderer.compileAsync(scene, camera);
-  } catch (e) {
-    console.warn('compileAsync', e);
-  } finally {
-    renderer.setRenderTarget(null);
-    tmp.dispose();
-  }
+  // lo que tarda el procesador en preparar el fotograma (para saber si el que no llega es él o la gráfica)
+  const cpu = performance.now() - now;
+  quality.cpu = quality.cpu ? quality.cpu * 0.9 + cpu * 0.1 : cpu;
 }
-for (const v of VIEWS) {
+
+// Lo que se ha creado después de la primera tanda (halos, destellos, la cadena de imagen) también se
+// compila en paralelo; luego se dibuja una vez cada vista (así se suben ya las texturas y el primer
+// giro no da tirones) y se quita la pantalla de carga.
+{
+  primeOutput(output, renderer);
+  const post = new THREE.Scene();
+  const quad = new THREE.PlaneGeometry(2, 2);
+  for (const m of pipe.materials()) post.add(new THREE.Mesh(quad, m));
+  performance.mark('cuarto:cadena', { detail: renderer.info.programs?.length });
+  await Promise.all([compileAll(scene, camera, 0.82, 0.9, { shadows: true }), compileAll(post, new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), 0.82, 0.9)]);
+  performance.mark('cuarto:compilado2', { detail: renderer.info.programs?.length });
+  quad.dispose();
+}
+refreshShadows();
+for (const [i, v] of VIEWS.entries()) {
   const p = v.pose();
   camera.position.copy(p.pos);
   camera.quaternion.copy(quatLook(p.pos, p.look));
   camera.updateMatrixWorld();
-  renderer.shadowMap.needsUpdate = true;
-  composer.render(0.016);
-  await new Promise((r) => requestAnimationFrame(r));
+  pipe.render(0.016);
+  setProgress(0.9 + (0.1 * (i + 1)) / VIEWS.length);
+  await breathe();
 }
 camera.position.copy(base.pos);
 camera.quaternion.copy(base.quat);
+// lo que no se mueve se junta (merge.js): se observa un momento con el cuarto ya en marcha y luego se
+// fusiona en unos pocos fotogramas; la calidad se calibra después, ya con el coste definitivo
+const merger = createMerger(scene, {
+  onDone() {
+    quality.t0 = 0;
+    quality.since = Math.max(quality.since, performance.now() + 300);
+  },
+});
+renderer.setAnimationLoop(frame);
+merger.start();
 
 window.__ready = true;
+performance.mark('cuarto:listo', { detail: renderer.info.programs?.length });
 setTimeout(() => loader.classList.add('off'), 300);
+// la calidad se calibra cuando el cuarto ya se ve (sin la pantalla de carga fundiéndose encima)
+quality.since = performance.now() + 1400;
+document.body.dataset.quality = '0';
 if (CV.song?.src) createMusic(CV.song, { isPhone });
 else $('#btn-music').remove();
 window.room = {
-  halos, scene, camera, items, figs, action, goView, ask, renderer, composer, passes: { gtao, bloom, dof: dof?.pass }, back,
+  THREE, merger, halos, scene, camera, items, figs, action, goView, ask, renderer, pipeline: pipe, passes: { gtao, bloom, dof: dof?.pass }, back,
   get timeScale() {
     return timeScale;
   },
   set timeScale(v) {
     timeScale = v;
+  },
+  // calidad: el escalón actual y lo medido; setQuality(n, fija) para las pruebas
+  get quality() {
+    return { level: quality.level, calibrated: quality.calibrated, fps: Math.round(quality.fps), ladder: LADDER, gpuMs: +pipe.timing.gpuMs.toFixed(2), cpuMs: +(quality.cpu || 0).toFixed(2) };
+  },
+  setQuality(level, lock = true) {
+    applyQuality(Math.max(0, Math.min(LADDER.length - 1, level)));
+    quality.calibrated = true;
+    quality.locked = lock;
   },
   // (para las capturas de prueba: deja la cámara en un sitio y enfoca un punto)
   peek(p, l) {
