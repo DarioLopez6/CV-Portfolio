@@ -105,7 +105,7 @@ export function createAjustes({ music, quality, closeLogros, gpu, software }) {
       b.setAttribute('aria-checked', String(on));
       b.tabIndex = on ? 0 : -1;
     }
-    const h = q.mode !== 'auto' ? 'Fija: no cambia aunque vaya lento.' : !q.calibrated ? 'Midiendo cómo va tu equipo…' : q.slow > 1 ? `Va justo: a ${Math.round(q.cap)} fps fijos, sin tirones.` : 'Se ajusta sola a tu equipo.';
+    const h = q.mode === 'minima' ? 'Fija: solo se ve nítida al quedarte quieto.' : q.mode !== 'auto' ? 'Fija: no cambia aunque vaya lento.' : !q.calibrated ? 'Midiendo cómo va tu equipo…' : q.slow > 1 ? `Va justo: a ${Math.round(q.cap)} fps fijos, sin tirones.` : 'Se ajusta sola a tu equipo.';
     if (hint.textContent !== h) hint.textContent = h; // (se lee en voz alta solo si cambia)
     const b = `${q.bars}/${q.of}`;
     if (b !== shownBars) {

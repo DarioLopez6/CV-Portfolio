@@ -51,7 +51,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <div class="hud-top">
     <button id="btn-music" class="hud-btn hud-music" type="button" aria-pressed="false" aria-controls="music">♪ música</button>
-    <button id="btn-text" class="hud-btn" type="button" aria-label="Ver CV en texto">▤ <span class="t-ver">Ver </span>CV<span class="t-txt"> en texto</span></button>
+    <button id="btn-text" class="hud-btn" type="button" aria-label="Ver CV en texto" data-cvtext>▤ <span class="t-ver">Ver </span><span class="plain">CV</span><span class="t-txt"> en texto</span></button>
     <button id="btn-ajustes" class="hud-btn hud-gear" type="button" aria-expanded="false" aria-controls="ajustes" aria-label="Ajustes" title="Ajustes"></button>
   </div>
   <!-- Ajustes (la rueda): sonido, calidad de los gráficos y pantalla completa (lo monta ajustes.js) -->
@@ -86,24 +86,49 @@
     <div class="pw-body"></div>
   </aside>
 
-  <!-- El monitor a pantalla completa (móvil y "Ver CV en texto") -->
+  <!-- El monitor a pantalla completa (en el móvil, al tocarlo) -->
   <section id="os-full" class="os-full" aria-hidden="true" aria-label="Perfil de Darío">
     <button id="os-full-x" class="os-full-x" type="button" aria-label="Cerrar">✕</button>
     <div class="os"></div>
   </section>
 
-  <div id="loader" class="loader"><div><b>darío-os</b><p>encendiendo la habitación<span>...</span></p><div class="ld-bar" role="progressbar" aria-label="Cargando el cuarto"><i></i></div><small class="ld-pct">0%</small></div></div>
-  <noscript><p class="noscript">Esta web necesita JavaScript.</p></noscript>
+  <div id="loader" class="loader"><div><b>darío-os</b><p>encendiendo la habitación<span>...</span></p><div class="ld-bar" role="progressbar" aria-label="Cargando el cuarto"><i></i></div><small class="ld-pct">0%</small><p class="ld-alt"><button type="button" class="hud-btn" data-cvtext>▤ <span class="plain">CV</span> en texto</button><a class="hud-btn" href="assets/cv-dario-lopez.pdf" download>⬇ PDF</a></p></div></div>
+  <noscript>
+    <div class="noscript"><div>
+      <b>Darío López Martínez</b>
+      <p>Estudiante de Ingeniería Informática · ESI · UCLM · Ciudad Real</p>
+      <p>El cuarto en 3D y el CV en texto necesitan JavaScript. Sin él, está todo en el <a href="assets/cv-dario-lopez.pdf">CV en PDF</a>.</p>
+      <p><a href="mailto:dariolmar05@gmail.com">dariolmar05@gmail.com</a> · <a href="tel:+34693861736">+34 693 86 17 36</a><br><a href="https://github.com/DarioLopez6">GitHub</a> · <a href="https://www.linkedin.com/in/dario-lopez-martinez">LinkedIn</a></p>
+    </div></div>
+  </noscript>
+  <!-- El CV en texto: un módulo pequeño, aparte del 3D, que no espera a que cargue el cuarto -->
+  <script type="module" src="js/cvtext.js"></script>
   <script>
-    // la primera visita puede tardar (el navegador prepara los gráficos): primero se avisa, y solo
-    // si de verdad no llega se da por fallida
-    setTimeout(function () {
-      if (!window.__ready) { var p = document.querySelector('#loader p'); if (p) p.innerHTML = 'preparando los gráficos (la primera vez tarda un poco)<span>...</span>'; }
-    }, 9000);
-    setTimeout(function () {
-      if (!window.__ready) { var p = document.querySelector('#loader p'); if (p) p.textContent = 'No ha cargado. Revisa la conexión y recarga.'; }
-    }, 75000);
+    // El cuarto empieza a cargar ya, menos si se entra por #cv: ahí se lee el CV en texto y el cuarto
+    // espera a que se pida (lo llama cvtext.js)
+    window.cargarCuarto = function () {
+      if (window.__cuarto) return;
+      window.__cuarto = true;
+      var di = function (html) { var p = document.querySelector('#loader p'); if (p) p.innerHTML = html; };
+      var fallo = function () {
+        if (window.__ready) return;
+        // (una pestaña de fondo no carga hasta que se mira: eso no es un fallo)
+        if (document.hidden || !window.innerWidth) { setTimeout(fallo, 20000); return; }
+        di('No ha cargado. Revisa la conexión y recarga.');
+        window.__cuartoFallo = true; // (por si cvtext.js aún no ha llegado y no oye el aviso)
+        window.dispatchEvent(new Event('cuarto:fallo'));
+      };
+      var s = document.createElement('script');
+      s.type = 'module';
+      s.src = 'js/main.js';
+      s.onerror = fallo; // (no se ha podido descargar el cuarto o la librería 3D)
+      document.body.appendChild(s);
+      // la primera visita puede tardar (el navegador prepara los gráficos): primero se avisa, y solo
+      // si de verdad no llega se da por fallida
+      setTimeout(function () { if (!window.__ready) di('preparando los gráficos (la primera vez tarda un poco)<span>...</span>'); }, 9000);
+      setTimeout(fallo, 75000);
+    };
+    if (location.hash !== '#cv') window.cargarCuarto();
   </script>
-  <script type="module" src="js/main.js"></script>
 </body>
 </html>

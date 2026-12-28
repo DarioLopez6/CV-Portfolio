@@ -9,7 +9,7 @@
 //    calidad intentando llegar a 60, que no va a llegar nunca.
 //  · ?calidad=alta|media|baja|minima en la dirección fuerza una calidad (para probar o si algo va mal).
 
-const KEY = 'cuarto:calidad:v1';
+const KEY = 'cuarto:calidad:v2'; // (v1 era con otros escalones)
 
 // lo que se sabe de cada gráfica por su nombre: 0 sin gráfica (lo pinta el procesador), 1 floja,
 // 2 normal, 3 potente; null si no se reconoce

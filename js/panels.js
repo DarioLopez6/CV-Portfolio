@@ -1,6 +1,8 @@
 // Fichas: ventanas del mismo "sistema operativo" que el monitor.
 // Los proyectos llevan su mini demo arriba (la app funcionando) y la explicación debajo.
 import { DEMOS } from './demos.js';
+import { WORK_DEMOS } from './trabajos.js';
+import { findWork, usedIn } from './data.js';
 import { ICONS } from './icons.js';
 import { LOOT_ICONS } from './loot.js';
 
@@ -11,9 +13,8 @@ const real = (h) => h && h !== '#';
 const link = (u) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a>`;
 const btn = (label, href, cls = '') => (real(href) ? `<a class="pbtn ${cls}" href="${esc(href)}" target="_blank" rel="noopener">${esc(label)}</a>` : `<span class="pbtn off" title="Todavía no disponible">${esc(label)}</span>`);
 
-// ¿sale esa palabra (entera) en el texto? (así Java no cuenta como JavaScript)
-const escRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const hasWord = (text, w) => new RegExp(`(^|[^\\p{L}\\d])${escRe(w)}($|[^\\p{L}\\d])`, 'iu').test(text);
+// dónde se ha usado algo: un botón por trabajo, del color del trabajo (lo que no tiene ficha, solo texto)
+const usedHTML = (list) => `<div class="used">${list.map((u) => (u.key ? `<button type="button" data-open="${u.key}" style="--c:${u.color}">${esc(u.name)}</button>` : `<span>${esc(u.name)}</span>`)).join('')}</div>`;
 
 export function createPanels(cv) {
   const panel = document.getElementById('panel');
@@ -46,15 +47,35 @@ export function createPanels(cv) {
         demo: p.demo,
       };
     }
+    if (type === 'work') {
+      const w = findWork(key, cv);
+      if (!w) return { title: '', html: '' };
+      return {
+        title: w.file,
+        wide: !!w.demo,
+        html: `
+          ${w.demo ? `<div class="pj-demo-bar"><b>${esc(w.bar)}</b><span>${esc(w.real)}</span></div>
+          <div class="pj-demo" data-demo="${w.demo}"></div>
+          <p class="pj-real"><span>↑ ${esc(w.hint)}</span></p>` : ''}
+          <div class="pj-info">
+            <div class="pj-head"><h2${w.code ? ' class="plain"' : ''} style="--c:${w.color}">${esc(w.name)}</h2><p>${esc(w.course)} · ${w.year}</p><p class="pj-title">${esc(w.title)}</p></div>
+            <p class="pj-what">${esc(w.what)}</p>
+            ${w.facts ? `<dl class="wk-facts">${w.facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` : ''}
+            <div class="pj-rows">${w.rows.map(([k, v]) => `<div><b>${esc(k)}</b>${Array.isArray(v) ? `<ul>${v.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : `<p>${esc(v)}</p>`}</div>`).join('')}</div>
+            <ul class="tags">${w.tech.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>
+            <div class="prow">${w.live ? btn('Probar la app entera', w.live) : ''}${w.repo ? btn('Ver el repositorio en GitHub', w.repo) : `<span class="pbtn off">${esc(w.noRepo)}</span>`}</div>
+          </div>`,
+        demo: w.demo,
+      };
+    }
     if (type === 'skills') {
+      // lo que importa es dónde se ha usado cada cosa; el nivel queda en una rayita bajo el nombre
       const groups = ['Lenguajes', 'Herramientas', 'Base académica y entornos'];
       return {
         title: 'hoja_de_personaje.txt',
         html: `<div class="sheet-head"><h2>${esc(cv.name)}</h2><p>${esc(cv.stats.clase)} · nivel ${cv.stats.nivel}</p><div class="xp"><i style="width:${cv.stats.xp * 100}%"></i></div><small>XP hasta el siguiente nivel: unas prácticas</small></div>
-          ${groups.map((g) => `<h3>${g}</h3><ul class="skill-list">${cv.skills.filter((s) => s.group === g).map((s) => {
-            const used = cv.projects.filter((p) => p.tech.some((t) => hasWord(s.name, t) || hasWord(t, s.name.split(' ')[0])));
-            return `<li><span>${esc(s.name)}</span><b>${'<i class="on"></i>'.repeat(s.level)}${'<i></i>'.repeat(5 - s.level)}</b>${used.length ? `<small>${used.map((p) => `<button type="button" data-open="project:${p.id}">${esc(p.name)}</button>`).join('')}</small>` : ''}</li>`;
-          }).join('')}</ul>`).join('')}`,
+          <p class="sk-hint">Cada cosa, con el trabajo donde la he usado. Pincha y te lo enseño.</p>
+          ${groups.map((g) => `<h3>${g}</h3><ul class="skill-list">${cv.skills.filter((s) => s.group === g).map((s) => `<li><div class="sk-n"><span>${esc(s.name)}</span><b role="img" aria-label="Nivel ${s.level} de 5" title="Nivel ${s.level} de 5">${'<i class="on"></i>'.repeat(s.level)}${'<i></i>'.repeat(5 - s.level)}</b></div>${usedHTML(usedIn(s, cv))}</li>`).join('')}</ul>`).join('')}`,
       };
     }
     if (type === 'edu') {
@@ -99,6 +120,8 @@ export function createPanels(cv) {
         const s = cv.song;
         extra = `<div class="player"><div class="eq" aria-hidden="true">${'<i></i>'.repeat(7)}</div><div class="np">${s ? `<small>la que suena en el cuarto</small><b>${esc(s.title)}</b><span>${esc(s.artist)} · ${esc(s.album)}</span><button type="button" class="pbtn mu-toggle" data-music><span class="when-off">▶ Ponla de fondo</span><span class="when-on">■ Quitar la música</span></button>` : ''}</div></div>${l.list?.length ? `<ul class="tags">${l.list.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}`;
       }
+      // lo que lo respalda (los trabajos de cada tema) o, si no, la lista tal cual
+      else if (l.proof) extra = `<ul class="skill-list">${l.proof.map(([k, keys]) => `<li><div class="sk-n"><span>${esc(k)}</span></div>${usedHTML(usedIn({ used: keys }, cv))}</li>`).join('')}</ul>`;
       else if (l.list?.length) extra = `<ul class="tags">${l.list.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>`;
       if (l.id === 'games') {
         let best = 0;
@@ -187,7 +210,7 @@ export function createPanels(cv) {
       cleanup?.();
       cleanup = null;
       onOpenCb = onOpen;
-      if (c.demo) cleanup = DEMOS[c.demo](body.querySelector('.pj-demo'));
+      if (c.demo) cleanup = (DEMOS[c.demo] ?? WORK_DEMOS[c.demo])(body.querySelector('.pj-demo'));
       c.setup?.(body);
       panel.querySelector('.pw-x').focus({ preventScroll: true });
     },

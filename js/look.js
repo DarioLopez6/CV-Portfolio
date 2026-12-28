@@ -338,6 +338,7 @@ export function patchOutput(output, { atmos, dof }) {
     tDof: { value: NO_TEX },
     uTexel: { value: new THREE.Vector2(1, 1) },
     uMBlur: { value: new THREE.Vector2() },
+    uSharp: { value: 0 },
   });
   if (useDepth) for (const k of ['tDepth', 'uNear', 'uFar', 'uFocus', 'uAperture', 'uFront']) output.uniforms[k] = dof.u[k];
   const defs = [LOOK.on && '#define LOOK', useDepth && '#define USE_DOF', useDepth && LOOK.ink && '#define USE_INK'].filter(Boolean).join('\n');
@@ -350,10 +351,23 @@ uniform sampler2D tHaze;
 uniform sampler2D tDof;
 uniform vec2 uTexel;
 uniform vec2 uMBlur;
+uniform float uSharp;
 ${useDepth ? DEPTH_GLSL : ''}`)
     .replace(a, `${a}
+      if ( uSharp > 0.0 ) {
+        // por debajo de la resolución de la pantalla: se remarcan los bordes sin pasarse nunca de lo que hay
+        // alrededor (así no salen halos), para que las placas y las etiquetas se lean al estirar la imagen
+        vec3 cc = gl_FragColor.rgb;
+        vec3 n = texture2D( tDiffuse, vUv + vec2( 0.0, uTexel.y ) ).rgb;
+        vec3 s = texture2D( tDiffuse, vUv - vec2( 0.0, uTexel.y ) ).rgb;
+        vec3 e = texture2D( tDiffuse, vUv + vec2( uTexel.x, 0.0 ) ).rgb;
+        vec3 o = texture2D( tDiffuse, vUv - vec2( uTexel.x, 0.0 ) ).rgb;
+        vec3 lo = min( cc, min( min( n, s ), min( e, o ) ) );
+        vec3 hi = max( cc, max( max( n, s ), max( e, o ) ) );
+        gl_FragColor.rgb = clamp( cc + ( 4.0 * cc - n - s - e - o ) * uSharp, lo, hi );
+      }
       #ifdef LOOK
-      {
+      else {
         // aberración cromática, solo hacia los bordes (como una lente de cine)
         vec2 ca = ( vUv - 0.5 ) * 0.0035 * dot( vUv - 0.5, vUv - 0.5 );
         gl_FragColor.r = texture2D( tDiffuse, vUv + ca ).r;

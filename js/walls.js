@@ -8,6 +8,8 @@ import { catSVG, dogSVG, CAT_COATS, DOG_COATS } from './pets.js';
 import { buildVolley } from './volley.js';
 import { fur, knitTex, gazePoint, buildCat, buildPoodle, buildGoku, buildCatTree, buildTvCorner, buildLaptop } from './cama.js';
 import { GITHUB_ACTIVITY } from './github-activity.js';
+import { buildWorks } from './peanas.js';
+import { usedIn } from './data.js';
 
 // Textura que se repinta cuando carga una imagen (p. ej. el SVG de Computerror)
 function asyncTex(w, h, url, draw) {
@@ -216,7 +218,8 @@ export function buildShowcase(scene, cv, items, ticks) {
     (BUILDERS[p.thing] ?? BUILDERS.computerror)(g, p, ticks);
     // (la vitrina ya tiene su propia luz: sin halo)
     items.push({ key: `project:${p.id}`, root: g, label: `${p.name} · ${p.short} · pruébalo`, halo: 'pool' });
-    items.push({ key: `project:${p.id}`, root: plate, label: `${p.name} · ${p.short} · pruébalo`, halo: false });
+    // (el destello, sobre el objeto: encima de la placa están las peanas de los otros trabajos)
+    items.push({ key: `project:${p.id}`, root: plate, label: `${p.name} · ${p.short} · pruébalo`, halo: false, spark: false });
   }
 
   // un foco del techo ilumina toda la vitrina (más barato que una luz por hueco)
@@ -227,7 +230,8 @@ export function buildShowcase(scene, cv, items, ticks) {
   showSpot.target.position.set(0, 0.8, 0.2);
   wall.add(showSpot.target);
 
-  // encima: la caja del próximo proyecto
+  // encima: los otros trabajos, cada uno en su peana, y la caja del próximo proyecto
+  buildWorks(wall, cv, items, ticks, { x0: -W / 2 + 0.147, y: yT + 0.022, z: 0.2 });
   const box = group(wall, [W / 2 - 0.17, yT + 0.022, 0.2], [0, -0.12, 0]);
   const card = canvasTex(256, 256, (ctx, Wd, Hd) => {
     ctx.fillStyle = '#b48656';
@@ -279,7 +283,7 @@ export function buildShowcase(scene, cv, items, ticks) {
     ctx.lineWidth = 2.5;
     ctx.strokeText(txt, Wd / 2, Hd / 2 + 4);
   });
-  const ny = yT + 0.36;
+  const ny = yT + 0.41; // (deja sitio a los trabajos de encima de la vitrina)
   add(wall, rbox(1.0, 0.27, 0.01, 0.012), new THREE.MeshStandardMaterial({ color: '#c9c3e6', transparent: true, opacity: 0.06, roughness: 0.85 }), [0, ny, 0.02]).castShadow = false;
   for (const x of [-0.46, 0.46]) for (const y of [ny - 0.1, ny + 0.1]) add(wall, cyl(0.007, 0.007, 0.03, 12), mat('#c9ccd6', { metalness: 0.9, roughness: 0.3 }), [x, y, 0.02], [Math.PI / 2, 0, 0]);
   add(wall, new THREE.PlaneGeometry(0.96, 0.24), new THREE.MeshBasicMaterial({ map: neonTex, transparent: true, color: new THREE.Color(0.92, 0.78, 0.92), toneMapped: false, depthWrite: false }), [0, ny, 0.03]).castShadow = false;
@@ -1880,6 +1884,7 @@ export function buildStudyWall(scene, cv, items, ticks) {
     const k = levels.length > 1 ? i / (levels.length - 1) : 0.5;
     return { ...l, u: 0.09 + k * 0.82, v: i % 2 ? 0.4 : 0.68 };
   });
+  const title = cv.education?.[0]?.title ?? '';
   const board = canvasTex(1024, 650, (ctx, W, H) => {
     ctx.fillStyle = '#f3f5f7';
     ctx.fillRect(0, 0, W, H);
@@ -1898,16 +1903,20 @@ export function buildStudyWall(scene, cv, items, ticks) {
     const green = '#1f8a4c';
     const red = '#d0303f';
     const grey = '#8a93ad';
-    // título
+    // título: lo primero, el Grado (el mapa de debajo va en orden, desde el Bachillerato)
     ctx.fillStyle = blue;
-    font(ctx, 54, 400, F.hand);
-    ctx.fillText('MUNDO 1 · la carrera', 34, 70);
+    fitText(ctx, title, W - 90, 60, 400, F.hand);
+    ctx.fillText(title, 34, 74);
+    const tw = ctx.measureText(title).width;
     ctx.strokeStyle = blue;
     ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.moveTo(34, 84);
-    ctx.quadraticCurveTo(250, 96, 430, 82);
+    ctx.moveTo(34, 90);
+    ctx.quadraticCurveTo(34 + tw * 0.55, 102, 34 + tw, 88);
     ctx.stroke();
+    ctx.fillStyle = grey;
+    font(ctx, 34, 400, F.hand);
+    ctx.fillText(`mundo 1 · ${cv.center} · ${cv.uni}`, 38, 132);
     // camino: hecho en verde continuo, lo que falta en gris a trazos
     const nowIdx = Math.max(0, nodes.findIndex((n) => n.now));
     for (let i = 0; i < P.length - 1; i++) {
@@ -2007,7 +2016,7 @@ export function buildStudyWall(scene, cv, items, ticks) {
       ctx.fillStyle = n.done ? green : n.now ? red : n.goal ? red : '#5a6488';
       font(ctx, 40, 400, F.hand);
       if (!n.goal) ctx.fillText(n.name, x, up ? y - 58 : y + 82);
-      else ctx.fillText(n.name, x, y - 112);
+      else ctx.fillText(n.name, Math.min(x, W - 34 - ctx.measureText(n.name).width / 2), y - 112); // (sin tocar el marco)
       if (n.now) {
         font(ctx, 30, 400, F.hand);
         ctx.fillText('← estás aquí', x + 118, y + 10);
@@ -2097,34 +2106,51 @@ export function buildStudyWall(scene, cv, items, ticks) {
     fitText(ctx, cv.name, W - 270, 44, 600, F.pixel);
     ctx.fillText(cv.name, 222, 164);
     ctx.fillStyle = '#c9c6e8';
-    fitText(ctx, cv.stats.clase, W - 270, 28, 400, F.mono);
-    ctx.fillText(cv.stats.clase, 222, 204);
-    font(ctx, 28, 400, F.mono);
-    ctx.fillText(`Nivel ${cv.stats.nivel} · ${cv.uni}`, 222, 240);
-    ctx.fillStyle = '#2a2f55';
-    ctx.fillRect(222, 254, 488, 20);
-    ctx.fillStyle = '#5df2a0';
-    ctx.fillRect(222, 254, 488 * cv.stats.xp, 20);
+    fitText(ctx, cv.role, W - 270, 28, 400, F.sans);
+    ctx.fillText(cv.role, 222, 204);
+    // el nivel, de broma y en pequeño
     ctx.fillStyle = '#9b98c0';
     font(ctx, 20, 400, F.mono);
-    ctx.fillText('XP → siguiente nivel: prácticas', 222, 298);
+    ctx.fillText(`${cv.stats.clase} · nivel ${cv.stats.nivel}`, 222, 236);
+    ctx.fillStyle = '#2a2f55';
+    ctx.fillRect(222, 247, 488, 6);
+    ctx.fillStyle = '#5df2a0';
+    ctx.fillRect(222, 247, 488 * cv.stats.xp, 6);
+    ctx.fillStyle = '#9b98c0';
+    ctx.fillText('XP → siguiente nivel: prácticas', 222, 274);
     const list = groups.map((g) => [g, cv.skills.filter((k) => k.group === g)]).filter(([, l]) => l.length);
     const lines = list.reduce((n, [, l]) => n + l.length + 1.25, 0);
-    const lh = Math.min(50, (H - 352 - 40) / lines);
-    let y = 352;
+    const lh = Math.min(50, (H - 306 - 40) / lines);
+    let y = 306;
     for (const [g, l] of list) {
       ctx.fillStyle = '#ff9ee0';
       font(ctx, Math.round(lh * 0.72), 600, F.pixel);
-      ctx.fillText(g.toUpperCase(), 54, y + lh * 0.6);
+      ctx.fillText(g.toUpperCase(), 54, y + lh * 0.84);
       y += lh * 1.25;
       for (const s of l) {
+        // el nombre (con su nivel en una rayita debajo) y, a la derecha, dónde lo he usado
+        const size = Math.round(lh * 0.7);
         ctx.fillStyle = '#f2f0ff';
-        fitText(ctx, s.name, 380, Math.round(lh * 0.66), 400, F.mono);
+        fitText(ctx, s.name, 330, size, 600, F.sans);
         ctx.fillText(s.name, 54, y + lh * 0.62);
         for (let i = 0; i < 5; i++) {
           ctx.fillStyle = i < s.level ? '#ffd65e' : '#2a2f55';
-          ctx.fillRect(452 + i * 52, y + lh * 0.14, 42, lh * 0.58);
+          ctx.fillRect(54 + i * 24, y + lh * 0.8, 21, 4);
         }
+        const used = usedIn(s, cv);
+        fitText(ctx, used.map((u) => u.name).join('  ·  '), 316, size, 600, F.sans);
+        let x = W - 54;
+        ctx.textAlign = 'right';
+        for (let i = used.length - 1; i >= 0; i--) {
+          ctx.fillStyle = used[i].color ?? '#9b98c0';
+          ctx.fillText(used[i].name, x, y + lh * 0.62);
+          x -= ctx.measureText(used[i].name).width;
+          if (!i) break;
+          ctx.fillStyle = '#6d6a94';
+          ctx.fillText('  ·  ', x, y + lh * 0.62);
+          x -= ctx.measureText('  ·  ').width;
+        }
+        ctx.textAlign = 'left';
         y += lh;
       }
     }
@@ -2158,46 +2184,43 @@ export function buildStudyWall(scene, cv, items, ticks) {
     ctx.textBaseline = 'middle';
     font(ctx, 56, 600, F.pixel);
     ctx.fillText('OPCIONES', 70, 92);
+    ctx.fillStyle = '#5df2ff';
+    ctx.textAlign = 'right';
+    font(ctx, 44, 600, F.pixel);
+    ctx.fillText('idiomas', W - 70, 94);
+    ctx.textAlign = 'left';
     ctx.fillStyle = 'rgba(255,255,255,0.3)';
     ctx.fillRect(70, 132, W - 140, 3);
-    const rows = [
-      ...langs.map((l) => ({ k: l.name.toUpperCase(), v: l.level.replace(/\s*\(.*\)/, ''), bar: l.bar })),
-      { k: 'SUBTÍTULOS', v: 'SÍ' },
-      { k: 'DIFICULTAD', v: 'INGENIERÍA' },
-    ];
-    const rh = Math.min(84, (H - 250) / rows.length);
-    rows.forEach((r, i) => {
-      const y = 180 + i * rh + rh / 2;
+    const rh = Math.min(116, (H - 246) / Math.max(1, langs.length));
+    langs.forEach((l, i) => {
+      const y = 148 + i * rh + rh / 2;
       if (i === 0) {
         ctx.fillStyle = '#ffd65e';
         ctx.beginPath();
-        ctx.moveTo(58, y - 14);
+        ctx.moveTo(56, y - 16);
         ctx.lineTo(80, y);
-        ctx.lineTo(58, y + 14);
+        ctx.lineTo(56, y + 16);
         ctx.fill();
       }
+      // (en letra normal: en la de píxel, la C de FRANCÉS parece una O)
       ctx.fillStyle = i === 0 ? '#ffd65e' : '#ffffff';
-      font(ctx, 38, 600, F.pixel);
-      ctx.fillText(r.k, 96, y);
+      font(ctx, 52, 600, F.sans);
+      ctx.fillText(l.name, 100, y);
       ctx.textAlign = 'right';
-      if (r.bar) {
-        for (let b = 0; b < 5; b++) {
-          ctx.fillStyle = b < r.bar ? '#5df2ff' : 'rgba(255,255,255,0.18)';
-          ctx.fillRect(W - 230 + b * 30, y + 18, 24, 8);
-        }
-        ctx.fillStyle = '#dfe6ff';
-        font(ctx, 34, 400, F.pixel);
-        ctx.fillText(r.v, W - 84, y - 6);
-      } else {
-        ctx.fillStyle = '#dfe6ff';
-        font(ctx, 34, 400, F.pixel);
-        ctx.fillText(`◀ ${r.v} ▶`, W - 70, y);
+      ctx.fillStyle = '#dfe6ff';
+      fitText(ctx, l.level, 380, 42, 400, F.sans);
+      ctx.fillText(l.level, W - 70, y - 10);
+      for (let b = 0; b < 5; b++) {
+        ctx.fillStyle = b < l.bar ? '#5df2ff' : 'rgba(255,255,255,0.18)';
+        ctx.fillRect(W - 70 - (5 - b) * 38 + 4, y + 24, 34, 8);
       }
       ctx.textAlign = 'left';
     });
-    ctx.fillStyle = 'rgba(255,255,255,0.55)';
-    font(ctx, 24, 400, F.mono);
-    ctx.fillText('A: aceptar    B: volver', 70, H - 62);
+    // lo demás del menú, en el pie
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    font(ctx, 21, 400, F.mono);
+    ctx.fillText('Subtítulos: sí · Dificultad: ingeniería', 70, H - 88);
+    ctx.fillText('A: aceptar    B: volver', 70, H - 58);
   });
   const opts = group(wall, [1.02, 1.4, 0.0]);
   add(opts, rbox(0.66, 0.495, 0.02, 0.006), mat('#0d0d12', { roughness: 0.4 }), [0, 0, 0.01]);

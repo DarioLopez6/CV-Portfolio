@@ -2,6 +2,7 @@
 // y el chat donde las figuras responden (pregunta.exe). Es HTML real: nítido y con enlaces.
 // Se dibuja dos veces con el mismo estado: dentro del 3D y a pantalla completa (móvil / "Ampliar").
 import { ICONS } from './icons.js';
+import { usedIn } from './data.js';
 
 export const OS_W = 880;
 export const OS_H = 508;
@@ -34,7 +35,8 @@ const BOT = (() => {
 const DISK = (c) => `<svg viewBox="0 0 8 8" shape-rendering="crispEdges">${pixSVG(['cccccccc', 'ccsssscc', 'ccsskscc', 'cccccccc', 'cwwwwwwc', 'cwkwwkwc', 'cwwwwwwc', 'cccccccc'], { c, s: '#c9ccd6', w: '#f3f1ea', k: '#8a8fa3' })}</svg>`;
 
 function osHTML(cv) {
-  const stack = cv.skills.filter((s) => s.group !== 'Base académica y entornos').slice(0, 7);
+  // cada cosa del stack, con un trabajo donde la he usado (en la hoja de personaje salen todos)
+  const stack = cv.skills.filter((s) => s.group !== 'Base académica y entornos').slice(0, 7).map((s) => ({ ...s, at: usedIn(s, cv)[0] }));
   return `
   <div class="os-bar">
     <b class="os-logo">◆ darío-os</b>
@@ -53,6 +55,7 @@ function osHTML(cv) {
             <p class="pf-role">${esc(cv.role)}</p>
             <p class="pf-meta">${cv.center ? `${esc(cv.center)} · ` : ''}${esc(cv.uni)} · ${esc(cv.course)} · ${esc(cv.city)}</p>
           </div>
+          <button type="button" class="pf-lang" data-act="langs" aria-label="Idiomas: ${esc(cv.languages.map((l) => `${l.name}, ${l.level}`).join('; '))}">${cv.languages.map((l) => `<span>${esc(l.name)}</span><b>${esc(l.short ?? l.level)}</b>`).join('')}</button>
         </div>
         <p class="pf-status${cv.available.open ? ' on' : ''}"><i></i>${esc(cv.available.pill ?? cv.available.text)}</p>
         <div class="pf-actions">
@@ -64,8 +67,8 @@ function osHTML(cv) {
         </div>
         <div class="pf-cols">
           <div>
-            <h2>Stack</h2>
-            <ul class="pf-stack">${stack.map((s) => `<li><span>${esc(s.name)}</span><b>${'■'.repeat(s.level)}<i>${'■'.repeat(5 - s.level)}</i></b></li>`).join('')}</ul>
+            <h2>Stack <small>(dónde lo uso)</small></h2>
+            <ul class="pf-stack">${stack.map((s) => `<li><span style="--l:${s.level}" title="Nivel ${s.level} de 5">${esc(s.name)}</span>${s.at?.key ? `<button type="button" data-act="${s.at.key}" style="--c:${s.at.color}">${esc(s.at.name)}</button>` : `<em>${esc(s.at?.name ?? '')}</em>`}</li>`).join('')}</ul>
           </div>
           <div>
             <h2>Proyectos <small>(pincha uno)</small></h2>
@@ -73,6 +76,7 @@ function osHTML(cv) {
             ${cv.achievements?.length ? `<h2 class="pf-h2b">Logros</h2><ul class="pf-ach">${cv.achievements.slice(0, 2).map((a) => `<li><button type="button" data-act="achievements">${ICONS[a.icon] ?? ICONS.star}<span>${esc(a.title)}</span>${a.year ? `<small>${a.year}</small>` : ''}</button></li>`).join('')}</ul>` : ''}
           </div>
         </div>
+        ${cv.works?.length ? `<div><h2>Más trabajos</h2><ul class="pf-more">${cv.works.map((w) => `<li><button type="button" data-act="work:${w.id}" style="--c:${w.color}" title="${esc(w.name)}">${esc(w.topic)}</button></li>`).join('')}</ul></div>` : ''}
       </div>
     </section>
     <section class="win w-chat">
@@ -218,12 +222,21 @@ export function questionBank(cv) {
   const qc = cv.projects.find((p) => p.demo === 'petraker');
   const grado = cv.education.find((e) => !e.done) ?? cv.education[cv.education.length - 1];
   const win = cv.achievements?.[0];
+  const work = (demo) => cv.works?.find((w) => w.demo === demo);
+  const lab = work('cve');
+  const ml = work('nli');
+  const jam = work('rushhour');
+  const own = work('chat');
   // (qué figura contesta lo decide el turno: salen siempre en el mismo orden)
   const qs = [
-    { q: '¿Has hecho algún juego?', a: `${game.name}: diseñó y animó su propio Pokémon, Computerror.`, action: `project:${game.id}`, label: 'Jugar', color: game.color },
+    { q: '¿Ha hecho algún juego?', a: `${game.name}: diseñó y animó su propio Pokémon, Computerror.`, action: `project:${game.id}`, label: 'Jugar', color: game.color },
+    lab && { q: '¿Sabe de ciberseguridad?', a: `Montó un servidor con un fallo real, el ${lab.name}, entró como root y documentó cómo se cierra.`, action: `work:${lab.id}`, label: 'Ver el laboratorio', color: lab.color },
     { q: '¿Busca prácticas?', a: `${cv.available.text} ${cv.available.where ?? ''}`.trim(), action: 'contact', label: 'Contacto', color: '#5df2a0' },
     { q: '¿Diseña interfaces?', a: `Sí: ${ui.name} y la app de ${game.name}.`, action: `project:${ui.id}`, label: 'Ver ' + ui.name, color: ui.color },
     { q: '¿Ha hecho algo con mapas o IA?', a: `${qc.name}: un mapa de mascotas perdidas y protegidas, con una IA que analiza la foto de cada una.`, action: `project:${qc.id}`, label: 'Probarlo', color: qc.color },
+    ml && { q: '¿Dónde ha usado Python?', a: `En ${ml.name}, con un equipo de seis: un modelo que lee dos frases y dice si se contradicen. Su parte fue agrupar los textos por temas.`, action: `work:${ml.id}`, label: 'Probar el juego', color: ml.color },
+    jam && { q: '¿Y Java?', a: `Con Java hizo un programa que resuelve el ${jam.name}, el puzle de los coches, buscando la salida más corta o la más barata.`, action: `work:${jam.id}`, label: 'Jugar', color: jam.color },
+    own && { q: '¿Tiene algún proyecto personal?', a: `${own.name}: una app web con chat anónimo. La hizo entera: la app, el servidor y la base de datos.`, action: `work:${own.id}`, label: 'Probarla', color: own.color },
     { q: '¿Qué está estudiando?', a: `${grado.title} en la ESI de Ciudad Real (${cv.uni}): ${cv.course}, mención en ${cv.mention}.`, action: 'edu', label: 'Formación', color: '#c9b6ff' },
     { q: '¿Dónde veo su código?', a: 'En su GitHub, con los repos de cada asignatura.', action: 'github', label: 'GitHub', color: '#e9e6ff' },
     { q: '¿Qué idiomas habla?', a: cv.languages.map((l) => `${l.name}: ${l.level.charAt(0).toLowerCase()}${l.level.slice(1)}`).join(' · ') + '.', action: 'langs', label: 'Idiomas', color: '#ffe27a' },
@@ -237,7 +250,7 @@ export function questionBank(cv) {
   if (fav) qs.push({ q: '¿Qué asignaturas ha hecho?', a: `Las lleva en la mochila, como objetos de RPG. Su favorita: ${fav.subject} (${fav.name}).`, action: 'bag', label: 'Abrir la mochila', color: '#ffb238' });
   const got = (cv.rewards ?? []).filter((r) => !r.locked);
   if (got.length) qs.push({ q: '¿Tiene algún título?', a: `${got.map((r) => r.name).join(', ')}. Lo guarda todo en el cajón de la cómoda.`, action: 'drawer', label: 'Abrir el cajón', color: '#ffd65e' });
-  return qs.map((x, i) => ({ ...x, i }));
+  return qs.filter(Boolean).map((x, i) => ({ ...x, i }));
 }
 
 export const VISITORS = ['laura · RRHH', 'pablo_dev', 'marta (startup)', 'reclutador_tech', 'sergio · CTO', 'ana_backend', 'un compañero'];
